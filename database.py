@@ -1,8 +1,37 @@
 import sqlite3
 import os
+import sys
 import pandas as pd
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "customer.db")
+
+def get_base_dir():
+    # PyInstaller 打包后 __file__ 指向临时 _MEI 目录，退出即清空，数据会丢失。
+    # 因此打包程序把数据库放在 exe 同级目录，源码运行时放在代码目录。
+    if getattr(sys, 'frozen', False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+DB_PATH = os.path.join(get_base_dir(), "customer.db")
+
+
+def _seed_if_missing():
+    # 打包程序首次运行时，exe 目录下没有数据库，就把捆绑的初始库复制过去，
+    # 之后数据都保存在 exe 目录的 customer.db，退出重启不会丢失。
+    if not getattr(sys, 'frozen', False) or os.path.exists(DB_PATH):
+        return
+    bundled = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "customer.db"
+    )
+    if os.path.exists(bundled):
+        try:
+            import shutil
+            shutil.copyfile(bundled, DB_PATH)
+        except OSError:
+            pass
+
+
+_seed_if_missing()
 
 VALID_TABLES = {'客户表', '商品表', '消费表'}
 
