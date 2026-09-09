@@ -6,8 +6,23 @@
 
 ```
 客户管理工具/
-├── main.py                # 主程序入口 + 全部 GUI 界面
+├── main.py                # 程序入口（精简，只负责启动）
+├── main_window.py         # MainWindow：主窗口，导航与页面切换
 ├── database.py            # 数据库访问层（CRUD + 统计查询）
+├── utils.py               # 通用工具（字符串、行号、数值排序单元格）
+├── theme.py               # 界面主题（页面配色、全局样式表）
+├── widgets/               # 可复用界面组件
+│   ├── combo.py           #   LimitedCombo：限制下拉可见行数
+│   ├── dialogs.py         #   TableDialog：通用表格弹窗
+│   ├── banner.py          #   PageBanner：页面顶部横幅
+│   ├── side_panel.py      #   SidePanel：右侧详情/图表面板
+│   └── cards.py           #   make_data_card：数据卡片容器
+├── pages/                 # 五个功能页面
+│   ├── stats.py           #   StatsPage：统计概览
+│   ├── customers.py       #   CustomerPage：客户管理
+│   ├── products.py        #   ProductPage：商品管理
+│   ├── orders.py          #   OrderPage：消费记录
+│   └── profit_view.py     #   CreateViewPage：盈利视图（含 RFM 分析）
 ├── customer.db            # SQLite 数据库文件（运行时数据）
 ├── app_icon.ico           # 应用图标
 ├── 客户管理工具.spec       # PyInstaller 打包配置
@@ -85,20 +100,35 @@
 
 ```
 main.py
-├── MainWindow          # 主窗口，管理导航和页面切换
-├── StatsPage           # 统计概览页
-├── CustomerPage        # 客户管理页
-├── ProductPage         # 商品管理页
-├── OrderPage           # 消费记录页
-├── CreateViewPage      # 盈利视图页（含 RFM 客户分析）
-├── SidePanel           # 右侧详情/图表面板（含日期日历选择器）
-├── LimitedCombo        # 自定义下拉框（限制最多显示15项+滚动条）
-├── PageBanner          # 页面顶部横幅组件
-├── TableDialog         # 通用表格弹窗（用于图表展示）
-├── safe_str()          # 安全字符串转换
-├── setup_row_numbers() # 表格行号自动编号
-├── make_number_item()  # 创建可排序的数值表格单元格
-└── make_int_item()     # 创建可排序的整数表格单元格
+└── main()                # 程序入口：QApplication + 全局调色板
+
+main_window.py
+└── MainWindow            # 主窗口，管理导航和页面切换
+
+pages/
+├── stats.py              # StatsPage：统计概览页
+├── customers.py          # CustomerPage：客户管理页
+├── products.py           # ProductPage：商品管理页
+├── orders.py             # OrderPage：消费记录页
+└── profit_view.py        # CreateViewPage：盈利视图页（含 RFM 客户分析）
+
+widgets/
+├── side_panel.py         # SidePanel：右侧详情/图表面板（含日期日历选择器）
+├── combo.py              # LimitedCombo：自定义下拉框（限制最多显示15项+滚动条）
+├── banner.py             # PageBanner：页面顶部横幅组件
+├── dialogs.py            # TableDialog：通用表格弹窗（用于图表展示）
+└── cards.py              # make_data_card：数据卡片容器
+
+utils.py
+├── safe_str()            # 安全字符串转换
+├── setup_row_numbers()   # 表格行号自动编号
+├── make_number_item()    # 创建可排序的数值表格单元格
+└── make_int_item()       # 创建可排序的整数表格单元格
+
+theme.py
+├── PAGE_COLORS           # 各页面配色
+├── STYLESHEET            # 全局样式表
+└── DIALOG_STYLE          # 弹窗样式表
 
 database.py
 ├── get_connection()          # 获取 SQLite 连接（启用 WAL + 外键）
@@ -141,7 +171,7 @@ pyinstaller 客户管理工具.spec
 
 ## 开发备注
 
-- 全部 GUI 代码集中在 `main.py` 单文件中，如需维护建议拆分页面到独立模块
+- GUI 代码已按职责拆分：页面在 `pages/`，可复用组件在 `widgets/`，主窗口在 `main_window.py`，入口在 `main.py`
 - `database.py` 使用 pandas DataFrame 作为数据传输格式，查询函数均返回 DataFrame
 - 表格单元格通过 `UserRole` 存储原始数值，覆盖了 `__lt__` 方法实现数值排序
 - 消费记录页通过 `UserRole` 存储序号和商品编号，解决排序/筛选后选中行错位的问题
