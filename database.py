@@ -39,7 +39,7 @@ _seed_if_missing()
 
 VALID_TABLES = {'客户表', '商品表', '消费表'}
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def backup_database(backup_dir=None, keep=10):
@@ -85,6 +85,14 @@ def ensure_schema():
             except Exception:
                 conn.rollback()
                 raise
+        if version < 2:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                _migrate_to_v2(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
         # user_version 不是事务型 PRAGMA，放在事务外设置
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     finally:
@@ -117,6 +125,49 @@ def _migrate_to_v1(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_消费表_时间 ON 消费表(消费时间)")
 
 
+def _migrate_to_v2(conn):
+    """v2：商品表加 玉种/产地/克重/图片 四个字段，并清理消费表重复索引。
+
+    图片列只存「逗号分隔的文件名」（如 1.jpg,2.jpg），绝不存 BLOB——用户最在意库体积；
+    老 exe 的 SELECT 全是显式列名，加列不会破坏它。
+    历史数据把规格塞在备注里，这里按高置信度关键词把 玉种/产地 回填到独立列
+    （商品名优先于备注，详情见下方两轮匹配）；原备注一律保留不动，克重无源数据全部留空绝不猜。
+    回填全部靠 `WHERE 字段 IS NULL` 保证幂等，重复执行不会覆盖已有值。
+    """
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(商品表)").fetchall()]
+    for col, decl in (('玉种', 'TEXT'), ('产地', 'TEXT'), ('克重', 'REAL'), ('图片', 'TEXT')):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE 商品表 ADD COLUMN {col} {decl}")
+
+    # 两轮回填：商品名比备注可靠，必须先跑一轮。000008「山料无事牌」备注写的是"青玉"，
+    # 若只看备注会把产状填成"青玉"；`WHERE 玉种 IS NULL` 保证第一轮命中的行第二轮不再被覆盖，
+    # 从而真正体现"商品名优先于备注"。关键词顺序也有讲究：具体名（青黄口/金丝玉/天山翠/
+    # 糖白/青白）必须排在笼统的"青玉"之前；"山流水"排在"籽料"前（000010/000011 名无"籽料"）；
+    # "山料"排最后兜底。
+    jade_keywords = (
+        ('青黄口', '青黄口'), ('金丝玉', '金丝玉'), ('天山翠', '天山翠'),
+        ('糖白', '糖白'), ('青白', '青白玉'), ('青玉', '青玉'),
+        ('山流水', '山流水'), ('籽料', '籽料'), ('原籽', '籽料'), ('山料', '山料'),
+    )
+    for field in ('商品名', '备注'):
+        for kw, val in jade_keywords:
+            conn.execute(
+                f"UPDATE 商品表 SET 玉种=? WHERE 玉种 IS NULL AND {field} LIKE ?",
+                (val, f'%{kw}%'))
+
+    # 产地只认 若羌/且末。"和田"必须排除——"和田玉"是玉种名而非产地，按它回填就是错标。
+    origin_keywords = (('若羌', '若羌'), ('且末', '且末'))
+    for field in ('商品名', '备注'):
+        for kw, val in origin_keywords:
+            conn.execute(
+                f"UPDATE 商品表 SET 产地=? WHERE 产地 IS NULL AND {field} LIKE ?",
+                (val, f'%{kw}%'))
+
+    # v1 手建的两个索引与 idx_消费表_客户/idx_消费表_商品 功能重复，清掉省空间、免维护歧义
+    conn.execute("DROP INDEX IF EXISTS idx_消费_id")
+    conn.execute("DROP INDEX IF EXISTS idx_消费_product")
+
+
 def get_connection():
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
@@ -137,7 +188,7 @@ def get_all_customers():
 def get_all_products():
     conn = get_connection()
     try:
-        df = pd.read_sql_query("SELECT 消费商品编号, 商品名, 价格, 成本每件, 库存, 置办时间, 备注 FROM 商品表 ORDER BY 消费商品编号", conn)
+        df = pd.read_sql_query("SELECT 消费商品编号, 商品名, 价格, 成本每件, 库存, 置办时间, 备注, 玉种, 产地, 克重, 图片 FROM 商品表 ORDER BY 消费商品编号", conn)
     finally:
         conn.close()
     return df
@@ -195,24 +246,42 @@ def get_customer_order_count(customer_id):
     return count
 
 
-def add_product(code, name, price, cost, stock, purchase_date, note):
+def add_product(code, name, price, cost, stock, purchase_date, note,
+                jade_type=None, origin=None, weight=None, images=None):
     conn = get_connection()
     try:
         conn.execute(
-            "INSERT INTO 商品表(消费商品编号, 商品名, 价格, 成本每件, 库存, 置办时间, 备注) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (code, name or '', price, cost, stock, purchase_date, note or '')
+            "INSERT INTO 商品表(消费商品编号, 商品名, 价格, 成本每件, 库存, 置办时间, 备注, 玉种, 产地, 克重, 图片) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (code, name or '', price, cost, stock, purchase_date, note or '',
+             jade_type, origin, weight, images)
         )
         conn.commit()
     finally:
         conn.close()
 
 
-def update_product(code, name, price, cost, stock, purchase_date, note):
+def update_product(code, name, price, cost, stock, purchase_date, note,
+                   jade_type=None, origin=None, weight=None, images=None):
     conn = get_connection()
     try:
         conn.execute(
-            "UPDATE 商品表 SET 商品名=?, 价格=?, 成本每件=?, 库存=?, 置办时间=?, 备注=?, 修改时间=datetime('now','localtime') WHERE 消费商品编号=?",
-            (name or '', price, cost, stock, purchase_date, note or '', code)
+            "UPDATE 商品表 SET 商品名=?, 价格=?, 成本每件=?, 库存=?, 置办时间=?, 备注=?, 玉种=?, 产地=?, 克重=?, 图片=?, 修改时间=datetime('now','localtime') WHERE 消费商品编号=?",
+            (name or '', price, cost, stock, purchase_date, note or '',
+             jade_type, origin, weight, images, code)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def update_product_images(code, images):
+    """只更新图片文件名列表，避免覆盖商品其它字段（图片弹窗专用）。"""
+    conn = get_connection()
+    try:
+        conn.execute(
+            "UPDATE 商品表 SET 图片=?, 修改时间=datetime('now','localtime') WHERE 消费商品编号=?",
+            (images, code)
         )
         conn.commit()
     finally:

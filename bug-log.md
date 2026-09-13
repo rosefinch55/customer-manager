@@ -3,6 +3,35 @@
 ## 待修复
 
 ## 已修复
+- [x] opt-013: 货品图片（一物一图，压缩后存文件系统）| 文件: image_store.py(新增), widgets/image_dialog.py(新增), pages/products.py, database.py
+  - 背景：和田玉看货成交，但项目内零图片；用户起初担心"图片撑爆数据库、系统变卡"想放弃
+  - 方案：**图片绝不入库 BLOB**，存 `data/images/<商品编号>/`，`商品表.图片` 只存逗号分隔文件名（首个为主图）
+  - 压缩：Pillow，先 EXIF 方向纠正，主图长边 ≤1600px/JPEG q82，缩略图长边 ≤320px
+  - 实测：入库 16 张图前后 `customer.db` **均 61440B，增长 0 字节**；6000×4000 → 1600×1067 无变形
+  - 列表**惰性加载**缩略图（视口判断 + QPixmapCache 缓存 + 失败静默降级）：200 行数据仅加载 9 张可见缩略图，0.031s
+  - 备份：图片目录**不参与** backups/ 的 10 份滚动备份（避免占盘翻倍），只备份 .db
+- [x] opt-012: 商品表新增 玉种/产地/克重 三个结构化字段 | 文件: database.py, pages/products.py, README.md | 严重程度: 中
+  - 成因：商品备注被当成自由文本用，实际塞的全是规格（"若羌山流水貔貅""原籽红皮白玉"）
+  - 修复：`SCHEMA_VERSION` 1→2，`_migrate_to_v2()` 加列 + 按关键词回填，`WHERE 字段 IS NULL` 保证幂等
+  - 回填规则（踩过坑，勿改）：**两轮匹配，先商品名后备注**——000008「山料无事牌」备注写的是"青玉"，只看备注会把产状填错成青玉
+  - 产地关键词**必须排除"和田"**："和田玉"是玉种名不是产地，早期版本据此把 000003/000005 产地误填成"和田"
+  - 关键词表：青黄口/金丝玉/天山翠/糖白/青白(→青白玉)/青玉/山流水/籽料/原籽(→籽料)/山料；产地只认 若羌/且末
+  - 克重无源数据，全部留空不猜；原备注一律保留不动
+- [x] bug-009: 两处死代码 | 文件: utils.py, widgets/side_panel.py
+  - utils.make_int_item(): num 已过 int()，`math.isnan(num) if isinstance(num, float) else False` 恒为 False，删除
+  - widgets/side_panel.py: `self._field_defs` 赋值后从未被读取，清理
+- [x] opt-014: 录入校验补强 | 文件: pages/orders.py, pages/products.py
+  - 亏损单：保存前若 成交价 < 成本，弹强提示"此单预计亏损 ¥X，确认保存？"，**确认后允许保存**（清货是正常业务）
+  - 零成本：商品名不含"绳"/"鉴定"且成本为 0 时提示无法统计毛利，可继续
+  - 背景：现网已存在亏损单（序号 000008，山料无事牌 售价 ¥200 / 成本 ¥300）
+- [x] bug-007: 三个页面搜索框在数据加载失败后必崩 | 文件: pages/customers.py, pages/products.py, pages/orders.py | 严重程度: 高
+  - 成因：`load_data()` 的 `except → show_error → return` 让 `self.current_data` 保持 None，用户之后敲搜索框 → `filter_data()` → `update_table(None)` → `df.empty` → AttributeError，整页死掉
+  - 复现：monkeypatch 让 db 查询抛异常 → 构造页面 → setText 触发 filter_data → AttributeError: 'NoneType' object has no attribute 'empty'
+  - 修复：except 分支把 `current_data` 置为列结构正确的空 DataFrame，并在 `filter_data()` 开头加 None 兜底；三页同修
+- [x] bug-008: 消费表重复索引 | 文件: database.py
+  - v1 手建的 `idx_消费_id` / `idx_消费_product` 与 `idx_消费表_客户` / `idx_消费表_商品` 功能重复，迁移时 DROP INDEX IF EXISTS 清掉
+- [x] opt-015: 搜索范围扩展 | 文件: pages/customers.py, pages/products.py
+  - 客户页：仅昵称 → 昵称 + 编号 + 备注；商品页：仅商品名 → 商品名 + 编号 + 备注 + 玉种 + 产地
 - [x] bug-002: 改商品价格会 retroactively 改写全部历史营业额/利润报表 | 文件: database.py | 严重程度: 高
   - 原因：消费表不存成交价，报表用当前商品价现算
   - 修复：消费表加"成交单价/成交成本"快照列（user_version v0→v1 自动迁移），历史用当前价回填保证升级前后数字一致；统计查询全部改按快照计算

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """CustomerPage：客户管理页"""
+import pandas as pd
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QPushButton, QTableWidget, QTableWidgetItem, QLineEdit, QMessageBox, QFrame, QAbstractItemView, QScrollArea
 )
@@ -38,7 +39,7 @@ class CustomerPage(QWidget):
         layout.setSpacing(16)
 
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText('🔍 搜索客户昵称...')
+        self.search_box.setPlaceholderText('🔍 搜索昵称/编号/备注...')
         self.search_box.setProperty('class', 'searchBox')
         self.search_box.textChanged.connect(self.filter_data)
 
@@ -76,7 +77,8 @@ class CustomerPage(QWidget):
             self.current_data = db.get_all_customers()
         except Exception as e:
             show_error(self, '数据加载失败', e)
-            return
+            # 置成列结构正确的空表：后续搜索等路径都安全，页面不会因 None 崩溃
+            self.current_data = pd.DataFrame(columns=['id', '昵称', '性别', '出生时间', '备注'])
         self.update_table(self.current_data)
 
     def update_table(self, df):
@@ -114,12 +116,19 @@ class CustomerPage(QWidget):
             self.table.setColumnWidth(0, 60)
 
     def filter_data(self):
+        if self.current_data is None:
+            return
         keyword = self.search_box.text().strip()
         if not keyword:
             self.update_table(self.current_data)
             return
-        filtered = self.current_data[self.current_data['昵称'].str.contains(keyword, na=False)]
-        self.update_table(filtered)
+        df = self.current_data
+        mask = (
+            df['昵称'].astype(str).str.contains(keyword, na=False)
+            | df['id'].astype(str).str.contains(keyword, na=False)
+            | df['备注'].astype(str).str.contains(keyword, na=False)
+        )
+        self.update_table(df[mask])
 
     def get_selected_row(self):
         rows = self.table.selectionModel().selectedRows()
@@ -127,12 +136,17 @@ class CustomerPage(QWidget):
             QMessageBox.warning(self, '提示', '请先选择一行数据')
             return None
         row_idx = rows[0].row()
+
+        def cell_text(col):
+            it = self.table.item(row_idx, col)
+            return it.text() if it else ''
+
         return {
-            'id': self.table.item(row_idx, 0).text(),
-            '昵称': self.table.item(row_idx, 1).text(),
-            '性别': self.table.item(row_idx, 2).text(),
-            '出生时间': self.table.item(row_idx, 3).text(),
-            '备注': self.table.item(row_idx, 4).text(),
+            'id': cell_text(0),
+            '昵称': cell_text(1),
+            '性别': cell_text(2),
+            '出生时间': cell_text(3),
+            '备注': cell_text(4),
         }
 
     def add_customer(self):

@@ -128,7 +128,7 @@ try:
     assert '成交单价' in cols and '成交成本' in cols, cols
     assert null_snap == 0, f'{null_snap} 行快照未回填'
     assert {'idx_消费表_客户', 'idx_消费表_商品', 'idx_消费表_时间'} <= set(idx), idx
-    print('[OK] 迁移幂等：user_version=1，快照列无 NULL，3 个索引就位')
+    print(f'[OK] 迁移幂等：user_version={db.SCHEMA_VERSION}，快照列无 NULL，3 个索引就位')
 
     # 10. 快照回填值 = 当前商品价（升级前后报表数字不变）
     conn = db.get_connection()

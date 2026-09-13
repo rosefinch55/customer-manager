@@ -76,11 +76,6 @@ def make_int_item(value):
         num = int(float(value)) if value is not None and value != '' else 0
     except (ValueError, TypeError):
         num = 0
-    if math.isnan(num) if isinstance(num, float) else False:
-        item.setData(Qt.ItemDataRole.UserRole, 0)
-        item._numeric = True
-        item.setText('')
-        return item
     item.setData(Qt.ItemDataRole.UserRole, num)
     item._numeric = True
     text = str(num) if num != 0 or (value is not None and value != '') else ''

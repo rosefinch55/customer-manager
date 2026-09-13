@@ -13,6 +13,7 @@ build/
 *.db
 *.db-wal
 *.db-shm
+*.bak
 *.log
 crash.log
 

@@ -69,7 +69,6 @@ class SidePanel(QFrame):
 
         self.widgets = {}
         self._save_callback = None
-        self._field_defs = []
 
     @staticmethod
     def _fix_calendar_palette(widget):
@@ -89,7 +88,6 @@ class SidePanel(QFrame):
 
     def open_for(self, title, fields, data=None, on_save=None):
         self.title_label.setText(title)
-        self._field_defs = fields
         self._save_callback = on_save
         self.widgets = {}
 

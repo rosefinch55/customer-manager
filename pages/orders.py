@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """OrderPage：消费记录页"""
 import math
+
+import pandas as pd
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QPushButton, QTableWidget, QTableWidgetItem, QLineEdit, QMessageBox, QFrame, QAbstractItemView, QScrollArea
 )
@@ -81,6 +83,15 @@ class OrderPage(QWidget):
             products = db.get_all_products()
         except Exception as e:
             show_error(self, '数据加载失败', e)
+            # 置成列结构正确的空表：后续搜索等路径都安全，页面不会因 None 崩溃
+            self.current_data = pd.DataFrame(columns=[
+                'id', '消费商品编号', '消费商品个数', '备注', '序号', '消费时间', '成交单价', '成交成本'])
+            self.customer_cache = {}
+            self.product_cache = {}
+            self.product_stock_cache = {}
+            self.product_price_cache = {}
+            self.product_cost_cache = {}
+            self.update_table(self.current_data)
             return
 
         self.customer_cache = {}
@@ -89,10 +100,15 @@ class OrderPage(QWidget):
 
         self.product_cache = {}
         self.product_stock_cache = {}
+        # 价格/成本缓存用于保存前做亏损单强提示（与下单时取快照的口径一致）
+        self.product_price_cache = {}
+        self.product_cost_cache = {}
         for _, r in products.iterrows():
             pid = str(r['消费商品编号'])
             self.product_cache[pid] = str(r['商品名']) if r['商品名'] else ''
             self.product_stock_cache[pid] = int(r['库存']) if r['库存'] is not None else 0
+            self.product_price_cache[pid] = float(r['价格']) if r['价格'] else 0.0
+            self.product_cost_cache[pid] = float(r['成本每件']) if r['成本每件'] else 0.0
 
         self.update_table(self.current_data)
 
@@ -152,6 +168,8 @@ class OrderPage(QWidget):
             self.table.setColumnWidth(0, 60)
 
     def filter_data(self):
+        if self.current_data is None:
+            return
         keyword = self.search_box.text().strip()
         if not keyword:
             self.update_table(self.current_data)
@@ -223,11 +241,42 @@ class OrderPage(QWidget):
         self.main_window.side_panel.open_for('新增消费记录', fields, on_save=self._save_new_order)
         self._wire_qty_limit()
 
+    def _orig_snapshot(self, seq, col):
+        """从当前数据里取某条历史记录的成交价/成本快照，取不到返回 None。"""
+        try:
+            m = self.current_data[self.current_data['序号'].astype(str) == str(seq)]
+            if m.empty:
+                return None
+            val = m.iloc[0][col]
+            if val is None:
+                return None
+            fv = float(val)
+            return None if math.isnan(fv) else fv
+        except (KeyError, ValueError, TypeError):
+            return None
+
+    def _confirm_loss(self, unit_price, unit_cost, qty):
+        """成交单价低于成交成本时弹强提示；清货属正常业务，确认后仍允许保存。"""
+        if unit_cost > unit_price:
+            loss = (unit_cost - unit_price) * qty
+            reply = QMessageBox.question(
+                self, '亏损提示', f'此单预计亏损 ¥{loss:.2f}，确认保存？',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+            return reply == QMessageBox.StandardButton.Yes
+        return True
+
     def _save_new_order(self, vals):
         cid = vals['id']
         pcode = vals['消费商品编号']
         if vals['消费商品个数'] < 1:
             QMessageBox.warning(self, '提示', '数量至少为 1')
+            return False
+        # 新单按商品当前价/成本取快照，据此判断是否亏损
+        unit_price = self.product_price_cache.get(pcode, 0.0)
+        unit_cost = self.product_cost_cache.get(pcode, 0.0)
+        if not self._confirm_loss(unit_price, unit_cost, vals['消费商品个数']):
             return False
         try:
             seq = db.get_next_seq()
@@ -273,6 +322,18 @@ class OrderPage(QWidget):
         # 同商品时库存上限要算上本单已占的数量
         if pcode == orig_pid and vals['消费商品个数'] - orig_qty > self.product_stock_cache.get(pcode, 0):
             QMessageBox.warning(self, '提示', f'库存不足：该商品当前仅剩 {self.product_stock_cache.get(pcode, 0)} 件')
+            return False
+        # 未换商品时快照不变，用历史快照判断；换商品则按当前价/成本重新取快照
+        if pcode == orig_pid:
+            unit_price = self._orig_snapshot(seq, '成交单价')
+            unit_cost = self._orig_snapshot(seq, '成交成本')
+            if unit_price is None or unit_cost is None:
+                unit_price = self.product_price_cache.get(pcode, 0.0)
+                unit_cost = self.product_cost_cache.get(pcode, 0.0)
+        else:
+            unit_price = self.product_price_cache.get(pcode, 0.0)
+            unit_cost = self.product_cost_cache.get(pcode, 0.0)
+        if not self._confirm_loss(unit_price, unit_cost, vals['消费商品个数']):
             return False
         try:
             db.update_order(customer_id, seq, pcode,
