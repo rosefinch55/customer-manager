@@ -5,11 +5,12 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtGui import QColor
 import database as db
-from utils import safe_str, setup_row_numbers, make_number_item, make_int_item
+from utils import safe_str, setup_row_numbers, make_number_item, make_int_item, show_error
 from theme import PAGE_COLORS
 from widgets.dialogs import TableDialog
 from widgets.banner import PageBanner
 from widgets.cards import make_data_card
+from widgets.charts import make_canvas, make_chart_card, draw_monthly_trend, draw_sales_barh
 
 
 class StatsPage(QWidget):
@@ -53,6 +54,18 @@ class StatsPage(QWidget):
         card_layout.addWidget(self.card_revenue)
         card_layout.addWidget(self.card_profit)
         layout.addLayout(card_layout)
+
+        # ======= 可视化图表 =======
+        chart_layout = QHBoxLayout()
+        chart_layout.setSpacing(16)
+
+        self.month_fig, self.month_canvas = make_canvas((5, 3), 260)
+        chart_layout.addWidget(make_chart_card('📈 月度营业额 & 利润', self.month_canvas), 1)
+
+        self.sales_fig, self.sales_canvas = make_canvas((5, 3), 260)
+        chart_layout.addWidget(make_chart_card('🏆 商品销售额 Top 5', self.sales_canvas), 1)
+
+        layout.addLayout(chart_layout)
 
         profit_label = QLabel('📋 客户盈利排行')
         profit_label.setStyleSheet('font-size: 16px; font-weight: 600; color: #000000; padding: 4px 0 0 0;')
@@ -132,11 +145,22 @@ class StatsPage(QWidget):
             dlg.exec()
 
     def load_stats(self):
-        customers = db.get_all_customers()
-        products = db.get_all_products()
-        orders = db.get_all_orders()
-        profit = db.get_profit_view()
-        sales = db.get_product_sales_summary()
+        try:
+            customers = db.get_all_customers()
+            products = db.get_all_products()
+            orders = db.get_all_orders()
+            profit = db.get_profit_view()
+            sales = db.get_product_sales_summary()
+            monthly = db.get_monthly_summary()
+        except Exception as e:
+            show_error(self, '数据加载失败', e)
+            return
+
+        # 图表
+        draw_monthly_trend(self.month_fig, monthly)
+        self.month_canvas.draw()
+        draw_sales_barh(self.sales_fig, sales)
+        self.sales_canvas.draw()
 
         total_revenue = profit['总消费金额'].sum() if not profit.empty else 0
         total_profit = profit['盈利金额'].sum() if not profit.empty else 0

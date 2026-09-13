@@ -16,6 +16,7 @@
 │   ├── dialogs.py         #   TableDialog：通用表格弹窗
 │   ├── banner.py          #   PageBanner：页面顶部横幅
 │   ├── side_panel.py      #   SidePanel：右侧详情/图表面板
+│   ├── charts.py          #   matplotlib 图表绘制（盈利/趋势/销售/RFM，全页面共用）
 │   └── cards.py           #   make_data_card：数据卡片容器
 ├── pages/                 # 五个功能页面
 │   ├── stats.py           #   StatsPage：统计概览
@@ -78,9 +79,13 @@
 | 备注 | TEXT | 备注信息 |
 | 序号 | TEXT | 消费记录序号（复合主键，6位零填充） |
 | 消费时间 | TEXT | 消费日期 |
+| 成交单价 | REAL | 下单时的商品售价快照（v1 新增，改价不影响历史报表） |
+| 成交成本 | REAL | 下单时的单件成本快照（v1 新增） |
 | 创建时间 | TEXT | 记录创建时间（自动） |
 
 **复合主键**：(id, 序号)
+
+**索引**：消费表 id / 消费商品编号 / 消费时间（v1 新增）
 
 ## 应用功能
 
@@ -94,7 +99,11 @@
 | 消费记录 | `OrderPage` | 消费记录增删改查，关联客户与商品 |
 | 盈利视图 | `CreateViewPage` | 客户盈利分析、商品销售统计、RFM 客户分类分析，含利润图表 |
 
-右侧有 `SidePanel` 侧边面板，用于显示详情或图表。顶部导航栏右侧有「导出 Excel」按钮，导出全部数据到 `.xlsx` 文件。
+右侧有 `SidePanel` 侧边面板，用于显示详情或图表。顶部导航栏右侧有「导入 Excel」「导出 Excel」按钮：导入读取文件中的「客户表」「商品表」两个工作表，编号重复的跳过并统计；导出把全部数据写入 `.xlsx`。
+
+**启动时自动备份 + 迁移**：程序每次启动先把 `customer.db` 复制到 `backups/`（保留最近 10 份），再检查表结构版本（`PRAGMA user_version`）并自动迁移。老版本数据首次打开时会自动加列、回填历史成交价快照，升级前后报表数字完全一致。
+
+**库存联动**：新增消费记录自动扣减库存（不足会阻止并提示剩余件数）；删除记录自动回补；编辑记录按差额调整、换商品则旧商品回补新商品扣减。注意：此功能上线前的历史消费记录不追溯扣减，**启用后请先在商品管理页手动盘点一次库存**。
 
 ## 核心类
 
@@ -123,7 +132,9 @@ utils.py
 ├── safe_str()            # 安全字符串转换
 ├── setup_row_numbers()   # 表格行号自动编号
 ├── make_number_item()    # 创建可排序的数值表格单元格
-└── make_int_item()       # 创建可排序的整数表格单元格
+├── make_int_item()       # 创建可排序的整数表格单元格
+├── log_error()           # 追加写 logs/error.log
+└── show_error()          # 统一错误处理（写日志 + 弹窗）
 
 theme.py
 ├── PAGE_COLORS           # 各页面配色
@@ -132,14 +143,17 @@ theme.py
 
 database.py
 ├── get_connection()          # 获取 SQLite 连接（启用 WAL + 外键）
+├── backup_database()         # 启动自动备份到 backups/（保留最近 10 份）
+├── ensure_schema()           # 表结构版本迁移（PRAGMA user_version，幂等）
 ├── get_all_customers()       # 查询全部客户（返回 DataFrame）
 ├── get_all_products()        # 查询全部商品
-├── get_all_orders()          # 查询全部消费记录
-├── add/update/delete_*()     # 三张表的增删改
-├── get_profit_view()         # 客户盈利分析视图
+├── get_all_orders()          # 查询全部消费记录（含成交价/成本快照）
+├── add/update/delete_*()     # 三张表的增删改（订单写操作含库存联动，单事务）
+├── get_profit_view()         # 客户盈利分析视图（按成交价快照计算）
 ├── get_product_sales_summary() # 商品销售统计
 ├── get_customer_order_summary() # 客户消费统计
 ├── get_customer_order_count() # 查询客户关联消费记录数量
+├── get_product_order_count() # 查询商品关联消费记录数量
 ├── get_monthly_summary()     # 月度营业额/利润汇总
 ├── get_rfm_data()            # RFM 客户分析数据（R=最近消费天数, F=消费次数, M=消费金额）
 ├── get_next_id()             # 生成下一个编号（6位零填充）
@@ -165,9 +179,15 @@ openpyxl        # Excel 导出所需
 
 ### 打包为 exe
 ```bash
-pyinstaller 客户管理工具.spec
+pyinstaller --noconfirm 客户管理工具.spec
 ```
-输出位于 `dist/客户管理工具.exe`，单文件模式，无控制台窗口。
+输出位于 `dist/客户管理工具/`（**文件夹模式 onedir**，无控制台窗口）：主程序 `客户管理工具.exe` + `_internal/` 依赖目录。
+
+**部署方式（就地部署，保持路径不变）**：把 `dist/客户管理工具/客户管理工具.exe` 和 `dist/客户管理工具/_internal/` 直接放到 `dist/` 根目录，即 `dist/客户管理工具.exe` + `dist/_internal/`。这样程序路径与旧的单文件版一致，桌面快捷方式无需修改，数据库 `dist/customer.db` 也原地不动。
+
+> 为什么用文件夹模式：单文件（onefile）每次启动都要把 200+MB 内容解压到临时目录，冷启动约 8 秒；文件夹模式免解压，启动约 2–3 秒。代价是**拷到别的电脑要连 `_internal/` 一起拷**，不能只拿 exe。
+>
+> 注意：`dist/` 下 `客户管理工具.onefile.bak.exe` 是改造前的单文件版备份，出问题可改名回 `客户管理工具.exe` 回退。
 
 ## 开发备注
 
@@ -181,9 +201,11 @@ pyinstaller 客户管理工具.spec
 - 下拉框使用自定义 `LimitedCombo` 类，最多显示15项，超出有滚动条
 - 图表使用 matplotlib 内嵌到 PyQt6 的 `FigureCanvas`，中文字体配置为 SimHei/Microsoft YaHei
 - SQLite 开启了 WAL 模式和外键约束
-- 删除客户时会显示关联消费记录数量，需二次确认
+- 删除客户/商品时都会显示关联消费记录数量，需二次确认（删商品会级联删除流水并改变历史报表）
+- 消费表存成交价/成本快照，改商品价不再改写历史营业额和利润；历史数据用当前价回填，升级瞬间报表数字不变
+- 订单写操作（增/改/删）与库存扣减/回补在同一事务，库存不足抛 ValueError 由 UI 展示
 - RFM 客户分析基于中位数分档，阈值动态计算并展示；8类客户含特征描述和运营建议
-- `crash.log` 写到脚本所在目录而非 CWD，避免打包后写入失败
+- 错误统一走 `utils.show_error`：弹窗 + 追加写 `logs/error.log`（打包版在 exe 同级目录）；`main.py` 有全局 excepthook 兜底
 - 打包时需排除 torch/tensorflow/sklearn 等无用 ML 库，否则 exe 过大启动慢
 
 ## 踩坑记录

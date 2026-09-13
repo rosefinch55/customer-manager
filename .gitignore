@@ -1,9 +1,25 @@
+# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
+
+# PyInstaller
 dist/
 build/
 *.spec
+*.exe
+
+# 数据
 *.db
+*.db-wal
+*.db-shm
 *.log
 crash.log
+
+# 货品图片（体积大，不入 git；数据库里只存文件名）
+data/images/
+
+# IDE / 工具
+.claude/
+.vscode/
+.idea/

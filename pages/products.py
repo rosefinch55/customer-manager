@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
 """ProductPage：商品管理页"""
-import os
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QPushButton, QTableWidget, QTableWidgetItem, QLineEdit, QMessageBox, QFrame, QAbstractItemView, QScrollArea
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 import database as db
-from utils import safe_str, setup_row_numbers, make_number_item, make_int_item
+from utils import safe_str, setup_row_numbers, make_number_item, make_int_item, show_error
 from theme import PAGE_COLORS
 from widgets.banner import PageBanner
 from widgets.cards import make_data_card
@@ -74,7 +73,11 @@ class ProductPage(QWidget):
         main_layout.addWidget(scroll, 1)
 
     def load_data(self):
-        self.current_data = db.get_all_products()
+        try:
+            self.current_data = db.get_all_products()
+        except Exception as e:
+            show_error(self, '数据加载失败', e)
+            return
         self.update_table(self.current_data)
 
     def update_table(self, df):
@@ -165,11 +168,13 @@ class ProductPage(QWidget):
         self.main_window.side_panel.open_for('新增商品', fields, on_save=self._save_new_product)
 
     def _save_new_product(self, vals):
-        import traceback
-        new_id = db.get_next_id('商品表')
+        if not vals['商品名'].strip():
+            QMessageBox.warning(self, '提示', '商品名不能为空')
+            return False
         try:
+            new_id = db.get_next_id('商品表')
             db.add_product(
-                new_id, vals['商品名'],
+                new_id, vals['商品名'].strip(),
                 vals['价格'], vals['成本每件'],
                 vals['库存'], vals['置办时间'] or None,
                 vals['备注'] or None
@@ -177,10 +182,8 @@ class ProductPage(QWidget):
             self.load_data()
             QMessageBox.information(self, '成功', f'商品已添加，编号: {new_id}')
         except Exception as e:
-            log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crash.log')
-            with open(log_path, 'w', encoding='utf-8') as f:
-                traceback.print_exc(file=f)
-            QMessageBox.critical(self, '错误', f'添加失败: {e}')
+            show_error(self, '添加失败', e)
+            return False
 
     def edit_product(self):
         row = self.get_selected_row()
@@ -209,9 +212,12 @@ class ProductPage(QWidget):
         )
 
     def _save_edit_product(self, product_id, vals):
+        if not vals['商品名'].strip():
+            QMessageBox.warning(self, '提示', '商品名不能为空')
+            return False
         try:
             db.update_product(
-                product_id, vals['商品名'],
+                product_id, vals['商品名'].strip(),
                 vals['价格'], vals['成本每件'],
                 vals['库存'], vals['置办时间'] or None,
                 vals['备注'] or None
@@ -219,15 +225,23 @@ class ProductPage(QWidget):
             self.load_data()
             QMessageBox.information(self, '成功', '商品已更新')
         except Exception as e:
-            QMessageBox.critical(self, '错误', f'更新失败: {e}')
+            show_error(self, '更新失败', e)
+            return False
 
     def delete_product(self):
         row = self.get_selected_row()
         if not row:
             return
+        order_count = db.get_product_order_count(row['消费商品编号'])
+        if order_count > 0:
+            msg = (f'商品 [{row["商品名"]}] 有 {order_count} 条消费记录。\n'
+                   f'删除商品将同时删除这些消费流水，历史营业额和利润报表会随之改变，\n'
+                   f'此操作不可恢复！\n\n'
+                   f'确定要继续吗？')
+        else:
+            msg = f'确定要删除商品 [{row["商品名"]}] 吗？'
         reply = QMessageBox.question(
-            self, '确认删除',
-            f'确定要删除商品 [{row["商品名"]}] 吗？',
+            self, '确认删除', msg,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
         )
@@ -237,7 +251,7 @@ class ProductPage(QWidget):
                 self.load_data()
                 QMessageBox.information(self, '成功', '商品已删除')
             except Exception as e:
-                QMessageBox.critical(self, '错误', f'删除失败: {e}')
+                show_error(self, '删除失败', e)
 
 
 # ===================================================================

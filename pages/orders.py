@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """OrderPage：消费记录页"""
+import math
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QPushButton, QTableWidget, QTableWidgetItem, QLineEdit, QMessageBox, QFrame, QAbstractItemView, QScrollArea
 )
 from PyQt6.QtCore import Qt
 import database as db
-from utils import safe_str, setup_row_numbers, make_number_item, make_int_item
+from utils import safe_str, setup_row_numbers, make_number_item, make_int_item, show_error
 from theme import PAGE_COLORS
 from widgets.banner import PageBanner
 from widgets.cards import make_data_card
@@ -74,20 +75,24 @@ class OrderPage(QWidget):
         main_layout.addWidget(scroll, 1)
 
     def load_data(self):
-        self.current_data = db.get_all_orders()
-        customers = db.get_all_customers()
-        products = db.get_all_products()
+        try:
+            self.current_data = db.get_all_orders()
+            customers = db.get_all_customers()
+            products = db.get_all_products()
+        except Exception as e:
+            show_error(self, '数据加载失败', e)
+            return
 
         self.customer_cache = {}
         for _, r in customers.iterrows():
             self.customer_cache[str(r['id'])] = str(r['昵称'])
 
         self.product_cache = {}
-        self.product_price_cache = {}
+        self.product_stock_cache = {}
         for _, r in products.iterrows():
             pid = str(r['消费商品编号'])
             self.product_cache[pid] = str(r['商品名']) if r['商品名'] else ''
-            self.product_price_cache[pid] = float(r['价格']) if r['价格'] else 0
+            self.product_stock_cache[pid] = int(r['库存']) if r['库存'] is not None else 0
 
         self.update_table(self.current_data)
 
@@ -126,7 +131,14 @@ class OrderPage(QWidget):
             cdate = safe_str(row['消费时间'])
             self.table.setItem(i, 4, QTableWidgetItem(cdate))
 
-            unit_price = self.product_price_cache.get(pid, 0)
+            # 小计按下单时的成交价快照计算，改价不影响历史
+            deal_price = row.get('成交单价', None)
+            try:
+                unit_price = float(deal_price)
+                if math.isnan(unit_price):
+                    unit_price = 0.0
+            except (TypeError, ValueError):
+                unit_price = 0.0
             subtotal = qty * unit_price
             self.table.setItem(i, 5, make_number_item(subtotal))
 
@@ -144,10 +156,11 @@ class OrderPage(QWidget):
         if not keyword:
             self.update_table(self.current_data)
             return
-        filtered = self.current_data[
-            self.current_data['id'].str.contains(keyword, na=False)
-        ]
-        self.update_table(filtered)
+        # 按客户ID或昵称匹配（昵称命中其全部消费记录）
+        match_ids = {cid for cid, nick in self.customer_cache.items() if keyword in nick}
+        ids = self.current_data['id'].astype(str)
+        mask = ids.str.contains(keyword, na=False) | ids.isin(match_ids)
+        self.update_table(self.current_data[mask])
 
     def get_selected_row(self):
         rows = self.table.selectionModel().selectedRows()
@@ -168,6 +181,35 @@ class OrderPage(QWidget):
             '备注': self.table.item(row_idx, 6).text() if self.table.item(row_idx, 6) else '',
         }
 
+    def _make_fields(self, customers, products):
+        """组合框选项带 userData（编号），显示文本仅用于展示，
+        避免昵称/商品名里含 ' - ' 时按文本切分解析出错"""
+        return [
+            ('id', 'combo', [(f"{r['id']} - {r['昵称']}", str(r['id'])) for _, r in customers.iterrows()]),
+            ('消费商品编号', 'combo', [(f"{r['消费商品编号']} - {r['商品名']}", str(r['消费商品编号'])) for _, r in products.iterrows()]),
+            ('消费商品个数', 'int', '数量'),
+            ('消费时间', 'date', '消费时间'),
+            ('备注', 'textarea', '备注'),
+        ]
+
+    def _wire_qty_limit(self, extra_stock=0):
+        """数量下限 1，上限跟随所选商品库存（编辑时加上本单已占的数量）"""
+        panel = self.main_window.side_panel
+        combo = panel.widgets.get('消费商品编号')
+        qty_spin = panel.widgets.get('消费商品个数')
+        if combo is None or qty_spin is None:
+            return
+        qty_spin.setMinimum(1)
+
+        def sync_max(*_):
+            stock = self.product_stock_cache.get(combo.currentData(), 0)
+            qty_spin.setMaximum(max(stock + extra_stock, 1))
+            if qty_spin.value() > stock + extra_stock and stock + extra_stock > 0:
+                qty_spin.setValue(stock + extra_stock)
+
+        combo.currentIndexChanged.connect(sync_max)
+        sync_max()
+
     def add_order(self):
         if not self.main_window:
             return
@@ -177,26 +219,25 @@ class OrderPage(QWidget):
             QMessageBox.warning(self, '提示', '请先添加客户和商品')
             return
 
-        fields = [
-            ('id', 'combo', [f"{r['id']} - {r['昵称']}" for _, r in customers.iterrows()]),
-            ('消费商品编号', 'combo', [f"{r['消费商品编号']} - {r['商品名']}" for _, r in products.iterrows()]),
-            ('消费商品个数', 'int', '数量'),
-            ('消费时间', 'date', '消费时间'),
-            ('备注', 'textarea', '备注'),
-        ]
+        fields = self._make_fields(customers, products)
         self.main_window.side_panel.open_for('新增消费记录', fields, on_save=self._save_new_order)
+        self._wire_qty_limit()
 
     def _save_new_order(self, vals):
-        cid = vals['id'].split(' - ')[0]
-        pcode = vals['消费商品编号'].split(' - ')[0]
-        seq = db.get_next_seq()
+        cid = vals['id']
+        pcode = vals['消费商品编号']
+        if vals['消费商品个数'] < 1:
+            QMessageBox.warning(self, '提示', '数量至少为 1')
+            return False
         try:
+            seq = db.get_next_seq()
             db.add_order(cid, pcode, vals['消费商品个数'], seq,
                         vals['消费时间'] or None, vals['备注'] or None)
             self.load_data()
             QMessageBox.information(self, '成功', f'消费记录已添加，序号: {seq}')
         except Exception as e:
-            QMessageBox.critical(self, '错误', f'添加失败: {e}')
+            show_error(self, '添加失败', e)
+            return False
 
     def edit_order(self):
         row = self.get_selected_row()
@@ -206,44 +247,43 @@ class OrderPage(QWidget):
         customers = db.get_all_customers()
         products = db.get_all_products()
 
-        cid_text = row['id']
-        nickname = self.customer_cache.get(cid_text, cid_text)
-        cid_combo_text = f"{cid_text} - {nickname}"
-
         orig_pid = row['消费商品编号']
-        pname = self.product_cache.get(orig_pid, '')
-        pcode_combo_text = f"{orig_pid} - {pname}" if orig_pid else ''
+        orig_qty = int(row['消费商品个数']) if row['消费商品个数'] else 0
 
         data = {
-            'id': cid_combo_text,
-            '消费商品编号': pcode_combo_text,
-            '消费商品个数': int(row['消费商品个数']) if row['消费商品个数'] else 0,
+            'id': row['id'],
+            '消费商品编号': orig_pid,
+            '消费商品个数': orig_qty,
             '消费时间': row['消费时间'] if row['消费时间'] else None,
             '备注': row['备注'],
         }
-        fields = [
-            ('id', 'combo', [f"{r['id']} - {r['昵称']}" for _, r in customers.iterrows()]),
-            ('消费商品编号', 'combo', [f"{r['消费商品编号']} - {r['商品名']}" for _, r in products.iterrows()]),
-            ('消费商品个数', 'int', '数量'),
-            ('消费时间', 'date', '消费时间'),
-            ('备注', 'textarea', '备注'),
-        ]
+        fields = self._make_fields(customers, products)
         self.main_window.side_panel.open_for(
             '编辑消费记录', fields, data,
-            on_save=lambda vals: self._save_edit_order(row['id'], row['序号'], vals)
+            on_save=lambda vals: self._save_edit_order(row['id'], row['序号'], orig_pid, orig_qty, vals)
         )
+        self._wire_qty_limit(extra_stock=orig_qty)
 
-    def _save_edit_order(self, customer_id, seq, vals):
-        cid = vals['id'].split(' - ')[0]
-        pcode = vals['消费商品编号'].split(' - ')[0]
+    def _save_edit_order(self, customer_id, seq, orig_pid, orig_qty, vals):
+        cid = vals['id']
+        pcode = vals['消费商品编号']
+        if vals['消费商品个数'] < 1:
+            QMessageBox.warning(self, '提示', '数量至少为 1')
+            return False
+        # 同商品时库存上限要算上本单已占的数量
+        if pcode == orig_pid and vals['消费商品个数'] - orig_qty > self.product_stock_cache.get(pcode, 0):
+            QMessageBox.warning(self, '提示', f'库存不足：该商品当前仅剩 {self.product_stock_cache.get(pcode, 0)} 件')
+            return False
         try:
-            db.update_order(cid, seq, pcode,
+            db.update_order(customer_id, seq, pcode,
                            vals['消费商品个数'],
-                           vals['消费时间'] or None, vals['备注'] or None)
+                           vals['消费时间'] or None, vals['备注'] or None,
+                           new_customer_id=cid)
             self.load_data()
             QMessageBox.information(self, '成功', '消费记录已更新')
         except Exception as e:
-            QMessageBox.critical(self, '错误', f'更新失败: {e}')
+            show_error(self, '更新失败', e)
+            return False
 
     def delete_order(self):
         row = self.get_selected_row()
@@ -259,9 +299,9 @@ class OrderPage(QWidget):
             try:
                 db.delete_order(row['id'], row['序号'])
                 self.load_data()
-                QMessageBox.information(self, '成功', '消费记录已删除')
+                QMessageBox.information(self, '成功', '消费记录已删除，库存已回补')
             except Exception as e:
-                QMessageBox.critical(self, '错误', f'删除失败: {e}')
+                show_error(self, '删除失败', e)
 
 
 # ===================================================================

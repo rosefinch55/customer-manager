@@ -108,9 +108,17 @@ class SidePanel(QFrame):
                     w.setText(str(data.get(field_name, '')))
             elif field_type == 'combo':
                 w = LimitedCombo()
-                w.addItems(field_opts or [])
+                # 选项支持两种形式：'显示文本' 或 ('显示文本', userData)
+                for item in (field_opts or []):
+                    if isinstance(item, tuple):
+                        w.addItem(str(item[0]), item[1])
+                    else:
+                        w.addItem(str(item))
                 if data:
-                    idx = w.findText(str(data.get(field_name, '')))
+                    target = data.get(field_name, '')
+                    idx = w.findData(target)
+                    if idx < 0:
+                        idx = w.findText(str(target))
                     if idx >= 0:
                         w.setCurrentIndex(idx)
             elif field_type == 'int':
@@ -199,7 +207,8 @@ class SidePanel(QFrame):
             elif isinstance(w, QLineEdit):
                 result[name] = w.text().strip()
             elif isinstance(w, QComboBox):
-                result[name] = w.currentText().strip()
+                data = w.currentData()
+                result[name] = data if data is not None else w.currentText().strip()
             elif isinstance(w, QSpinBox):
                 result[name] = w.value()
             elif isinstance(w, QDoubleSpinBox):
@@ -210,7 +219,10 @@ class SidePanel(QFrame):
 
     def _on_save(self):
         if self._save_callback:
-            self._save_callback(self._collect_values())
+            # 回调返回 False 表示校验/保存失败，保持面板打开让用户修正
+            keep_open = self._save_callback(self._collect_values())
+            if keep_open is False:
+                return
         self.close_panel()
 
     def get_values(self):

@@ -5,17 +5,16 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
-import matplotlib
-matplotlib.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei', 'SimSun']
-matplotlib.rcParams['axes.unicode_minus'] = False
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.figure import Figure
 import database as db
-from utils import safe_str, setup_row_numbers, make_number_item, make_int_item
+from utils import safe_str, setup_row_numbers, make_number_item, make_int_item, show_error
 from theme import PAGE_COLORS
 from widgets.dialogs import TableDialog
 from widgets.banner import PageBanner
 from widgets.cards import make_data_card
+from widgets.charts import (
+    make_canvas, make_chart_card,
+    draw_profit_barh, draw_monthly_trend, draw_rfm_bars, draw_rfm_donut,
+)
 
 
 class CreateViewPage(QWidget):
@@ -49,30 +48,12 @@ class CreateViewPage(QWidget):
         chart_layout = QHBoxLayout()
         chart_layout.setSpacing(16)
 
-        self.bar_fig = Figure(figsize=(5, 3), dpi=100)
-        self.bar_fig.patch.set_facecolor('#ffffff')
-        self.bar_canvas = FigureCanvas(self.bar_fig)
-        self.bar_canvas.setMinimumHeight(300)
-        bar_card = QFrame()
-        bar_card.setObjectName('dataCard')
-        bar_card_layout = QVBoxLayout(bar_card)
-        bar_card_layout.setContentsMargins(16, 16, 16, 16)
-        bar_card_layout.addWidget(QLabel('盈利排行'))
-        bar_card_layout.addWidget(self.bar_canvas)
+        self.bar_fig, self.bar_canvas = make_canvas((5, 3), 300)
+        chart_layout.addWidget(make_chart_card('💰 盈利排行 Top 10', self.bar_canvas), 1)
 
-        self.line_fig = Figure(figsize=(5, 3), dpi=100)
-        self.line_fig.patch.set_facecolor('#ffffff')
-        self.line_canvas = FigureCanvas(self.line_fig)
-        self.line_canvas.setMinimumHeight(300)
-        line_card = QFrame()
-        line_card.setObjectName('dataCard')
-        line_card_layout = QVBoxLayout(line_card)
-        line_card_layout.setContentsMargins(16, 16, 16, 16)
-        line_card_layout.addWidget(QLabel('月度营业额 & 利润'))
-        line_card_layout.addWidget(self.line_canvas)
+        self.line_fig, self.line_canvas = make_canvas((5, 3), 300)
+        chart_layout.addWidget(make_chart_card('📈 月度营业额 & 利润', self.line_canvas), 1)
 
-        chart_layout.addWidget(bar_card)
-        chart_layout.addWidget(line_card)
         layout.addLayout(chart_layout)
 
         # ======= RFM 客户分析 =======
@@ -83,30 +64,12 @@ class CreateViewPage(QWidget):
         rfm_chart_layout = QHBoxLayout()
         rfm_chart_layout.setSpacing(16)
 
-        self.rfm_bar_fig = Figure(figsize=(5, 3), dpi=100)
-        self.rfm_bar_fig.patch.set_facecolor('#ffffff')
-        self.rfm_bar_canvas = FigureCanvas(self.rfm_bar_fig)
-        self.rfm_bar_canvas.setMinimumHeight(280)
-        rfm_bar_card = QFrame()
-        rfm_bar_card.setObjectName('dataCard')
-        rfm_bar_layout = QVBoxLayout(rfm_bar_card)
-        rfm_bar_layout.setContentsMargins(16, 16, 16, 16)
-        rfm_bar_layout.addWidget(QLabel('客户分类分布'))
-        rfm_bar_layout.addWidget(self.rfm_bar_canvas)
+        self.rfm_bar_fig, self.rfm_bar_canvas = make_canvas((5, 3.2), 280)
+        rfm_chart_layout.addWidget(make_chart_card('客户分类分布', self.rfm_bar_canvas), 1)
 
-        self.rfm_pie_fig = Figure(figsize=(4, 3), dpi=100)
-        self.rfm_pie_fig.patch.set_facecolor('#ffffff')
-        self.rfm_pie_canvas = FigureCanvas(self.rfm_pie_fig)
-        self.rfm_pie_canvas.setMinimumHeight(280)
-        rfm_pie_card = QFrame()
-        rfm_pie_card.setObjectName('dataCard')
-        rfm_pie_layout = QVBoxLayout(rfm_pie_card)
-        rfm_pie_layout.setContentsMargins(16, 16, 16, 16)
-        rfm_pie_layout.addWidget(QLabel('客户分类占比'))
-        rfm_pie_layout.addWidget(self.rfm_pie_canvas)
+        self.rfm_pie_fig, self.rfm_pie_canvas = make_canvas((5.2, 3.2), 280)
+        rfm_chart_layout.addWidget(make_chart_card('客户分类占比', self.rfm_pie_canvas), 1)
 
-        rfm_chart_layout.addWidget(rfm_bar_card, 1)
-        rfm_chart_layout.addWidget(rfm_pie_card, 1)
         layout.addLayout(rfm_chart_layout)
 
         self.rfm_table = QTableWidget()
@@ -210,7 +173,11 @@ class CreateViewPage(QWidget):
         self.table.setMinimumHeight(header_h + rows_h + frame + 4)
 
     def load_data(self):
-        df = db.get_profit_view()
+        try:
+            df = db.get_profit_view()
+        except Exception as e:
+            show_error(self, '数据加载失败', e)
+            return
 
         self._update_charts(df)
 
@@ -261,20 +228,28 @@ class CreateViewPage(QWidget):
     }
 
     def load_rfm(self):
-        rfm_df = db.get_rfm_data()
-
-        self.rfm_bar_fig.clear()
-        self.rfm_pie_fig.clear()
-        self.rfm_table.setSortingEnabled(False)
-        self.rfm_table.clear()
+        try:
+            rfm_df = db.get_rfm_data()
+        except Exception as e:
+            show_error(self, 'RFM 数据加载失败', e)
+            return
 
         if rfm_df.empty:
+            draw_rfm_bars(self.rfm_bar_fig, [], [], [])
             self.rfm_bar_canvas.draw()
+            draw_rfm_donut(self.rfm_pie_fig, [], [], [])
             self.rfm_pie_canvas.draw()
+            self.rfm_table.setSortingEnabled(False)
+            self.rfm_table.clear()
             self.rfm_table.setRowCount(0)
             self.rfm_table.setColumnCount(0)
+            self.rfm_table.setSortingEnabled(True)
             self.rfm_view_btn.setVisible(False)
+            self.rfm_threshold_label.setText('暂无客户数据，添加客户和消费记录后将自动生成 RFM 分析')
             return
+
+        self.rfm_table.setSortingEnabled(False)
+        self.rfm_table.clear()
 
         # 无消费记录的客户 R 设为 9999, F=0, M=0
         rfm_df['R'] = rfm_df['R'].fillna(9999).astype(int)
@@ -311,6 +286,9 @@ class CreateViewPage(QWidget):
             lambda r: self.RFM_LABELS.get((r['R_score'], r['F_score'], r['M_score']), '未分类'), axis=1
         )
 
+        # 按消费金额降序，明细表前 5 名才是"大客户"而不是随机顺序
+        rfm_df = rfm_df.sort_values('M', ascending=False).reset_index(drop=True)
+
         self.rfm_full_df = rfm_df.rename(columns={
             'R': '最近消费(天前)', 'F': '消费次数', 'M': '消费金额(元)'
         })
@@ -320,45 +298,16 @@ class CreateViewPage(QWidget):
                      '一般价值客户', '一般发展客户', '一般保持客户', '一般挽留客户']
         counts = rfm_df['分类'].value_counts()
         cats = [c for c in cat_order if counts.get(c, 0) > 0]
-        vals = [counts[c] for c in cats]
+        vals = [int(counts[c]) for c in cats]
         bar_colors = ['#1ea64a', '#5645d4', '#f4a623', '#cc3333',
                       '#78c8f4', '#a0d995', '#d4b0f4', '#cccccc']
         color_map = dict(zip(cat_order, bar_colors))
         used_colors = [color_map[c] for c in cats]
 
-        # 柱状图
-        if cats:
-            ax1 = self.rfm_bar_fig.add_subplot(111)
-            ax1.set_facecolor('#ffffff')
-            bars = ax1.barh(range(len(cats)), vals, color=used_colors, height=0.6, edgecolor='none')
-            ax1.set_yticks(range(len(cats)))
-            ax1.set_yticklabels(cats, fontsize=9)
-            ax1.invert_yaxis()
-            for bar, v in zip(bars, vals):
-                ax1.text(bar.get_width() + 0.2, bar.get_y() + bar.get_height() / 2,
-                         f'{v}人', va='center', fontsize=9, color='#2d2d2b')
-            ax1.spines['top'].set_visible(False)
-            ax1.spines['right'].set_visible(False)
-            ax1.spines['bottom'].set_color('#e6e6e6')
-            ax1.spines['left'].set_color('#e6e6e6')
-            ax1.tick_params(axis='x', colors='#787671', labelsize=9)
-            ax1.tick_params(axis='y', colors='#2d2d2b')
-            self.rfm_bar_fig.tight_layout()
-            self.rfm_bar_canvas.draw()
-
-        # 饼图
-        if cats:
-            ax2 = self.rfm_pie_fig.add_subplot(111)
-            wedges, texts, autotexts = ax2.pie(
-                vals, labels=cats, autopct='%1.0f%%',
-                colors=used_colors, startangle=90,
-                textprops={'fontsize': 9}, pctdistance=0.75
-            )
-            for t in autotexts:
-                t.set_fontsize(8)
-            ax2.set_aspect('equal')
-            self.rfm_pie_fig.tight_layout()
-            self.rfm_pie_canvas.draw()
+        draw_rfm_bars(self.rfm_bar_fig, cats, vals, used_colors)
+        self.rfm_bar_canvas.draw()
+        draw_rfm_donut(self.rfm_pie_fig, cats, vals, used_colors)
+        self.rfm_pie_canvas.draw()
 
         # 明细表（只显示5条）
         self.rfm_view_btn.setVisible(len(rfm_df) > 5)
@@ -397,63 +346,9 @@ class CreateViewPage(QWidget):
             dlg.exec()
 
     def _update_charts(self, df):
-        self.bar_fig.clear()
-        self.line_fig.clear()
-
-        if df.empty:
-            self.bar_canvas.draw()
-            self.line_canvas.draw()
-            return
-
-        sorted_df = df.sort_values('盈利金额', ascending=True)
-        nicknames = sorted_df['昵称'].tolist()
-        profits = sorted_df['盈利金额'].astype(float).tolist()
-        colors = ['#1ea64a' if p >= 0 else '#cc3333' for p in profits]
-
-        ax1 = self.bar_fig.add_subplot(111)
-        ax1.set_facecolor('#ffffff')
-        bars = ax1.barh(range(len(nicknames)), profits, color=colors, height=0.6, edgecolor='none')
-        ax1.set_yticks(range(len(nicknames)))
-        ax1.set_yticklabels(nicknames, fontsize=9)
-        ax1.set_xlabel('')
-        ax1.spines['top'].set_visible(False)
-        ax1.spines['right'].set_visible(False)
-        ax1.spines['bottom'].set_color('#e6e6e6')
-        ax1.spines['left'].set_color('#e6e6e6')
-        ax1.tick_params(axis='x', colors='#787671', labelsize=9)
-        ax1.tick_params(axis='y', colors='#2d2d2b')
-        ax1.axvline(x=0, color='#e6e6e6', linewidth=0.8)
-        self.bar_fig.tight_layout()
+        draw_profit_barh(self.bar_fig, df)
         self.bar_canvas.draw()
-
-        monthly = db.get_monthly_summary()
-
-        ax2 = self.line_fig.add_subplot(111)
-        ax2.set_facecolor('#ffffff')
-
-        if monthly.empty:
-            ax2.text(0.5, 0.5, '暂无消费数据', ha='center', va='center', fontsize=12, color='#787671', transform=ax2.transAxes)
-        else:
-            months = monthly['月份'].tolist()
-            revenue = monthly['营业额'].astype(float).tolist()
-            profit_vals = monthly['利润'].astype(float).tolist()
-
-            ax2.plot(range(len(months)), revenue, color='#5645d4', linewidth=2, marker='o', markersize=5, markerfacecolor='#ffffff', markeredgecolor='#5645d4', markeredgewidth=1.5, label='营业额')
-            ax2.fill_between(range(len(months)), revenue, alpha=0.08, color='#5645d4')
-            ax2.plot(range(len(months)), profit_vals, color='#1ea64a', linewidth=2, marker='s', markersize=5, markerfacecolor='#ffffff', markeredgecolor='#1ea64a', markeredgewidth=1.5, label='利润')
-            ax2.fill_between(range(len(months)), profit_vals, alpha=0.08, color='#1ea64a')
-            ax2.set_xticks(range(len(months)))
-            ax2.set_xticklabels(months, fontsize=9, rotation=30, ha='right')
-            ax2.legend(fontsize=9, loc='upper left', frameon=False)
-
-        ax2.spines['top'].set_visible(False)
-        ax2.spines['right'].set_visible(False)
-        ax2.spines['bottom'].set_color('#e6e6e6')
-        ax2.spines['left'].set_color('#e6e6e6')
-        ax2.tick_params(axis='y', colors='#787671', labelsize=9)
-        ax2.tick_params(axis='x', colors='#2d2d2b')
-        ax2.axhline(y=0, color='#e6e6e6', linewidth=0.8)
-        self.line_fig.tight_layout()
+        draw_monthly_trend(self.line_fig, db.get_monthly_summary())
         self.line_canvas.draw()
 
 

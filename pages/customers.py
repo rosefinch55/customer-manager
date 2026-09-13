@@ -5,7 +5,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt
 import database as db
-from utils import safe_str, setup_row_numbers
+from utils import safe_str, setup_row_numbers, show_error
 from theme import PAGE_COLORS
 from widgets.banner import PageBanner
 from widgets.cards import make_data_card
@@ -72,7 +72,11 @@ class CustomerPage(QWidget):
         main_layout.addWidget(scroll, 1)
 
     def load_data(self):
-        self.current_data = db.get_all_customers()
+        try:
+            self.current_data = db.get_all_customers()
+        except Exception as e:
+            show_error(self, '数据加载失败', e)
+            return
         self.update_table(self.current_data)
 
     def update_table(self, df):
@@ -144,16 +148,20 @@ class CustomerPage(QWidget):
         panel.open_for('新增客户', fields, on_save=self._save_new_customer)
 
     def _save_new_customer(self, vals):
-        new_id = db.get_next_id('客户表')
+        if not vals['昵称'].strip():
+            QMessageBox.warning(self, '提示', '昵称不能为空')
+            return False
         gender = 1 if vals['性别'] == '男' else 0
         birth = vals['出生时间'] if vals['出生时间'] else None
         note = vals['备注'] if vals['备注'] else None
         try:
-            db.add_customer(new_id, vals['昵称'], gender, birth, note)
+            new_id = db.get_next_id('客户表')
+            db.add_customer(new_id, vals['昵称'].strip(), gender, birth, note)
             self.load_data()
             QMessageBox.information(self, '成功', f'客户已添加，ID: {new_id}')
         except Exception as e:
-            QMessageBox.critical(self, '错误', f'添加失败: {e}')
+            show_error(self, '添加失败', e)
+            return False
 
     def edit_customer(self):
         row = self.get_selected_row()
@@ -177,15 +185,19 @@ class CustomerPage(QWidget):
         panel.open_for('编辑客户', fields, data, on_save=lambda vals: self._save_edit_customer(row['id'], vals))
 
     def _save_edit_customer(self, customer_id, vals):
+        if not vals['昵称'].strip():
+            QMessageBox.warning(self, '提示', '昵称不能为空')
+            return False
         gender = 1 if vals['性别'] == '男' else 0
         birth = vals['出生时间'] if vals['出生时间'] else None
         note = vals['备注'] if vals['备注'] else None
         try:
-            db.update_customer(customer_id, vals['昵称'], gender, birth, note)
+            db.update_customer(customer_id, vals['昵称'].strip(), gender, birth, note)
             self.load_data()
             QMessageBox.information(self, '成功', '客户已更新')
         except Exception as e:
-            QMessageBox.critical(self, '错误', f'更新失败: {e}')
+            show_error(self, '更新失败', e)
+            return False
 
     def delete_customer(self):
         row = self.get_selected_row()
@@ -209,7 +221,7 @@ class CustomerPage(QWidget):
                 self.load_data()
                 QMessageBox.information(self, '成功', '客户已删除')
             except Exception as e:
-                QMessageBox.critical(self, '错误', f'删除失败: {e}')
+                show_error(self, '删除失败', e)
 
 
 # ===================================================================

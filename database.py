@@ -1,6 +1,10 @@
 import sqlite3
 import os
 import sys
+import glob
+import shutil
+from datetime import datetime
+
 import pandas as pd
 
 
@@ -35,6 +39,83 @@ _seed_if_missing()
 
 VALID_TABLES = {'客户表', '商品表', '消费表'}
 
+SCHEMA_VERSION = 1
+
+
+def backup_database(backup_dir=None, keep=10):
+    """启动时自动备份数据库到 backups/，保留最近 keep 份。返回备份文件路径。"""
+    if not os.path.exists(DB_PATH):
+        return None
+    if backup_dir is None:
+        backup_dir = os.path.join(get_base_dir(), 'backups')
+    os.makedirs(backup_dir, exist_ok=True)
+    # WAL 模式下先 checkpoint，把 -wal 里的数据合并进主库再复制，备份才完整
+    conn = get_connection()
+    try:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+    dest = os.path.join(backup_dir, f'customer-{stamp}.db')
+    try:
+        shutil.copyfile(DB_PATH, dest)
+    except OSError:
+        return None
+    old = sorted(glob.glob(os.path.join(backup_dir, 'customer-*.db')))[:-keep]
+    for f in old:
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    return dest
+
+
+def ensure_schema():
+    """启动时检查并迁移数据库结构（幂等，靠 PRAGMA user_version 防重复迁移）。"""
+    conn = get_connection()
+    try:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version >= SCHEMA_VERSION:
+            return
+        if version < 1:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                _migrate_to_v1(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        # user_version 不是事务型 PRAGMA，放在事务外设置
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    finally:
+        conn.close()
+
+
+def _migrate_to_v1(conn):
+    """v1：消费表加成交单价/成交成本快照（改价不再改写历史报表），并补索引。
+
+    历史数据用当前商品价回填，升级瞬间报表数字与旧算法完全一致；
+    商品已删的孤儿消费记录回填 0，保持旧算法中 LEFT JOIN 不算账的行为。
+    """
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(消费表)").fetchall()]
+    if '成交单价' not in cols:
+        conn.execute("ALTER TABLE 消费表 ADD COLUMN 成交单价 REAL")
+    if '成交成本' not in cols:
+        conn.execute("ALTER TABLE 消费表 ADD COLUMN 成交成本 REAL")
+    conn.execute("""
+        UPDATE 消费表 SET 成交单价 = COALESCE(
+            (SELECT p.价格 FROM 商品表 p WHERE p.消费商品编号 = 消费表.消费商品编号), 0)
+        WHERE 成交单价 IS NULL
+    """)
+    conn.execute("""
+        UPDATE 消费表 SET 成交成本 = COALESCE(
+            (SELECT p.成本每件 FROM 商品表 p WHERE p.消费商品编号 = 消费表.消费商品编号), 0)
+        WHERE 成交成本 IS NULL
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_消费表_客户 ON 消费表(id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_消费表_商品 ON 消费表(消费商品编号)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_消费表_时间 ON 消费表(消费时间)")
+
 
 def get_connection():
     conn = sqlite3.connect(DB_PATH, timeout=10)
@@ -65,7 +146,7 @@ def get_all_products():
 def get_all_orders():
     conn = get_connection()
     try:
-        df = pd.read_sql_query("SELECT id, 消费商品编号, 消费商品个数, 备注, 序号, 消费时间 FROM 消费表 ORDER BY 序号", conn)
+        df = pd.read_sql_query("SELECT id, 消费商品编号, 消费商品个数, 备注, 序号, 消费时间, 成交单价, 成交成本 FROM 消费表 ORDER BY 序号", conn)
     finally:
         conn.close()
     return df
@@ -147,35 +228,123 @@ def delete_product(code):
         conn.close()
 
 
-def add_order(customer_id, product_code, quantity, seq, consume_date, note):
+def get_product_order_count(product_code):
     conn = get_connection()
     try:
+        cursor = conn.execute("SELECT COUNT(*) FROM 消费表 WHERE 消费商品编号=?", (product_code,))
+        count = cursor.fetchone()[0]
+    finally:
+        conn.close()
+    return count
+
+
+def add_order(customer_id, product_code, quantity, seq, consume_date, note):
+    """新增消费记录：写入成交价/成本快照，并同事务扣减库存。
+
+    快照取下单时刻的商品价，之后改价不影响这条历史记录。
+    库存不足抛 ValueError，UI 层直接展示消息即可。
+    """
+    qty = int(quantity)
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT COALESCE(价格, 0), COALESCE(成本每件, 0), COALESCE(库存, 0) "
+            "FROM 商品表 WHERE 消费商品编号=?",
+            (product_code,)
+        ).fetchone()
+        if row is None:
+            raise ValueError(f'商品不存在: {product_code}')
+        price, cost, stock = float(row[0]), float(row[1]), int(row[2])
+        if qty > stock:
+            raise ValueError(f'库存不足：该商品当前仅剩 {stock} 件')
         conn.execute(
-            "INSERT INTO 消费表(id, 消费商品编号, 消费商品个数, 序号, 消费时间, 备注) VALUES (?, ?, ?, ?, ?, ?)",
-            (customer_id, product_code, quantity, seq, consume_date, note or '')
+            "INSERT INTO 消费表(id, 消费商品编号, 消费商品个数, 序号, 消费时间, 备注, 成交单价, 成交成本) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (customer_id, product_code, qty, seq, consume_date, note or '', price, cost)
         )
+        conn.execute("UPDATE 商品表 SET 库存 = 库存 - ? WHERE 消费商品编号=?", (qty, product_code))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
 
-def update_order(customer_id, seq, product_code, quantity, consume_date, note):
+def update_order(customer_id, seq, product_code, quantity, consume_date, note, new_customer_id=None):
+    """更新消费记录：同商品只调差额库存（快照不变）；换商品则旧商品回补、
+    新商品按当前价重新取快照并扣库存。序号全表唯一，允许改挂到其他客户。"""
+    qty = int(quantity)
+    new_cid = new_customer_id if new_customer_id else customer_id
     conn = get_connection()
     try:
-        conn.execute(
-            "UPDATE 消费表 SET 消费商品编号=?, 消费商品个数=?, 消费时间=?, 备注=? WHERE id=? AND 序号=?",
-            (product_code, quantity, consume_date, note or '', customer_id, seq)
-        )
+        conn.execute("BEGIN IMMEDIATE")
+        old = conn.execute(
+            "SELECT 消费商品编号, 消费商品个数 FROM 消费表 WHERE id=? AND 序号=?",
+            (customer_id, seq)
+        ).fetchone()
+        if old is None:
+            raise ValueError(f'消费记录不存在: 客户{customer_id} 序号{seq}')
+        old_code, old_qty = old[0], int(old[1])
+
+        if old_code == product_code:
+            diff = qty - old_qty
+            if diff > 0:
+                row = conn.execute(
+                    "SELECT COALESCE(库存, 0) FROM 商品表 WHERE 消费商品编号=?", (product_code,)
+                ).fetchone()
+                stock = int(row[0]) if row else 0
+                if diff > stock:
+                    raise ValueError(f'库存不足：该商品当前仅剩 {stock} 件')
+            if diff != 0:
+                conn.execute("UPDATE 商品表 SET 库存 = 库存 - ? WHERE 消费商品编号=?", (diff, product_code))
+            conn.execute(
+                "UPDATE 消费表 SET id=?, 消费商品个数=?, 消费时间=?, 备注=? WHERE id=? AND 序号=?",
+                (new_cid, qty, consume_date, note or '', customer_id, seq)
+            )
+        else:
+            row = conn.execute(
+                "SELECT COALESCE(价格, 0), COALESCE(成本每件, 0), COALESCE(库存, 0) "
+                "FROM 商品表 WHERE 消费商品编号=?",
+                (product_code,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f'商品不存在: {product_code}')
+            price, cost, stock = float(row[0]), float(row[1]), int(row[2])
+            if qty > stock:
+                raise ValueError(f'库存不足：该商品当前仅剩 {stock} 件')
+            conn.execute("UPDATE 商品表 SET 库存 = 库存 + ? WHERE 消费商品编号=?", (old_qty, old_code))
+            conn.execute("UPDATE 商品表 SET 库存 = 库存 - ? WHERE 消费商品编号=?", (qty, product_code))
+            conn.execute(
+                "UPDATE 消费表 SET id=?, 消费商品编号=?, 消费商品个数=?, 消费时间=?, 备注=?, 成交单价=?, 成交成本=? "
+                "WHERE id=? AND 序号=?",
+                (new_cid, product_code, qty, consume_date, note or '', price, cost, customer_id, seq)
+            )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
 
 def delete_order(customer_id, seq):
+    """删除消费记录，同事务把数量回补到商品库存（商品已删则跳过回补）。"""
     conn = get_connection()
     try:
+        conn.execute("BEGIN IMMEDIATE")
+        old = conn.execute(
+            "SELECT 消费商品编号, 消费商品个数 FROM 消费表 WHERE id=? AND 序号=?",
+            (customer_id, seq)
+        ).fetchone()
         conn.execute("DELETE FROM 消费表 WHERE id=? AND 序号=?", (customer_id, seq))
+        if old is not None:
+            conn.execute("UPDATE 商品表 SET 库存 = 库存 + ? WHERE 消费商品编号=?", (int(old[1]), old[0]))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -187,10 +356,10 @@ def get_profit_view():
             SELECT
                 c.id AS 客户ID,
                 c.昵称,
-                COALESCE(SUM(o.消费商品个数 * p.价格), 0) AS 总消费金额,
-                COALESCE(SUM(o.消费商品个数 * COALESCE(p.成本每件, 0)), 0) AS 总成本金额,
-                COALESCE(SUM(o.消费商品个数 * p.价格), 0)
-                - COALESCE(SUM(o.消费商品个数 * COALESCE(p.成本每件, 0)), 0) AS 盈利金额
+                COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0) AS 总消费金额,
+                COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交成本, p.成本每件, 0)), 0) AS 总成本金额,
+                COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0)
+                - COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交成本, p.成本每件, 0)), 0) AS 盈利金额
             FROM 客户表 c
             LEFT JOIN 消费表 o ON c.id = o.id
             LEFT JOIN 商品表 p ON o.消费商品编号 = p.消费商品编号
@@ -212,9 +381,9 @@ def get_product_sales_summary():
                 p.价格,
                 COALESCE(p.成本每件, 0) AS 成本每件,
                 COALESCE(SUM(o.消费商品个数), 0) AS 总销量,
-                COALESCE(SUM(o.消费商品个数 * p.价格), 0) AS 总销售额,
-                COALESCE(SUM(o.消费商品个数 * p.价格), 0)
-                - COALESCE(SUM(o.消费商品个数 * COALESCE(p.成本每件, 0)), 0) AS 总利润
+                COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0) AS 总销售额,
+                COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0)
+                - COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交成本, p.成本每件, 0)), 0) AS 总利润
             FROM 商品表 p
             LEFT JOIN 消费表 o ON p.消费商品编号 = o.消费商品编号
             GROUP BY p.消费商品编号
@@ -234,7 +403,7 @@ def get_customer_order_summary():
                 c.昵称,
                 COUNT(o.序号) AS 消费次数,
                 COALESCE(SUM(o.消费商品个数), 0) AS 总商品数,
-                COALESCE(SUM(o.消费商品个数 * p.价格), 0) AS 总消费额
+                COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0) AS 总消费额
             FROM 客户表 c
             LEFT JOIN 消费表 o ON c.id = o.id
             LEFT JOIN 商品表 p ON o.消费商品编号 = p.消费商品编号
@@ -289,9 +458,9 @@ def get_monthly_summary():
         df = pd.read_sql_query("""
             SELECT
                 substr(o.消费时间, 1, 7) AS 月份,
-                COALESCE(SUM(o.消费商品个数 * p.价格), 0) AS 营业额,
-                COALESCE(SUM(o.消费商品个数 * p.价格), 0)
-                - COALESCE(SUM(o.消费商品个数 * COALESCE(p.成本每件, 0)), 0) AS 利润
+                COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0) AS 营业额,
+                COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0)
+                - COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交成本, p.成本每件, 0)), 0) AS 利润
             FROM 消费表 o
             LEFT JOIN 商品表 p ON o.消费商品编号 = p.消费商品编号
             WHERE o.消费时间 IS NOT NULL AND o.消费时间 != ''
@@ -328,7 +497,7 @@ def get_rfm_data():
                 c.昵称,
                 CAST(JULIANDAY('now', 'localtime') - JULIANDAY(MAX(o.消费时间)) AS INTEGER) AS R,
                 COUNT(o.序号) AS F,
-                COALESCE(SUM(o.消费商品个数 * p.价格), 0) AS M
+                COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0) AS M
             FROM 客户表 c
             LEFT JOIN 消费表 o ON c.id = o.id
             LEFT JOIN 商品表 p ON o.消费商品编号 = p.消费商品编号
@@ -337,3 +506,5 @@ def get_rfm_data():
     finally:
         conn.close()
     return df
+
+

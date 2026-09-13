@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 import database as db
 from theme import STYLESHEET
+from utils import show_error
 from widgets.side_panel import SidePanel
 from pages.customers import CustomerPage
 from pages.products import ProductPage
@@ -130,4 +131,4 @@ class MainWindow(QMainWindow):
                 db.export_to_excel(filepath)
                 QMessageBox.information(self, '成功', f'数据已导出到:\n{filepath}')
             except Exception as e:
-                QMessageBox.critical(self, '错误', f'导出失败: {e}')
+                show_error(self, '导出失败', e)
