@@ -32,11 +32,13 @@ def format_size(num_bytes):
 class ZoomImageDialog(QDialog):
     """查看大图：滚轮缩放（需按住 Ctrl），双击复位。"""
 
-    def __init__(self, image_path, parent=None):
+    def __init__(self, image_path, parent=None, style=None):
         super().__init__(parent)
         self.setWindowTitle('查看大图（Ctrl+滚轮缩放，双击复位）')
         self.resize(900, 700)
-        self.setStyleSheet(DIALOG_STYLE)
+        # style 为可选参数：默认 None 时行为与重构前完全一致（保证经典版不受影响），
+        # 新界面传入自己的主题，复用同一个组件而不复制副本。
+        self.setStyleSheet(style or DIALOG_STYLE)
 
         self._base = QPixmap(image_path)
         self._scale = 1.0
@@ -85,7 +87,7 @@ class ImageDialog(QDialog):
 
     THUMB_ICON = QSize(96, 96)
 
-    def __init__(self, product_code, product_name, images_str, parent=None):
+    def __init__(self, product_code, product_name, images_str, parent=None, style=None):
         super().__init__(parent)
         self.product_code = str(product_code)
         # 逗号分隔的文件名列表，第一个是主图
@@ -93,7 +95,9 @@ class ImageDialog(QDialog):
 
         self.setWindowTitle(f'图片管理 - {self.product_code} {product_name}')
         self.setMinimumSize(860, 580)
-        self.setStyleSheet(DIALOG_STYLE)
+        # style 可选：默认 None 时用经典版样式（旧界面行为不变），新界面传入 v2 主题
+        self._style = style
+        self.setStyleSheet(style or DIALOG_STYLE)
 
         self._build_ui()
         self._reload_list()
@@ -283,7 +287,7 @@ class ImageDialog(QDialog):
         if not os.path.exists(path):
             QMessageBox.warning(self, '提示', '图片文件不存在（可能已被手工删除）')
             return
-        ZoomImageDialog(path, self).exec()
+        ZoomImageDialog(path, self, style=self._style).exec()
 
     def _persist(self):
         """即时写回数据库，关窗即生效，无需额外保存动作。"""

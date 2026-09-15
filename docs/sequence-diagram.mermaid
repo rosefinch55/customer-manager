@@ -1,0 +1,58 @@
+sequenceDiagram
+    actor U as 用户
+    participant M as MainWindowV2
+    participant S as AppState
+    participant O as OverviewPage
+    participant T as TodoCard
+    participant C as CustomerPage
+    participant DA as DataAPI
+    participant DB as database
+    participant CH as widgets.charts
+
+    Note over M: 启动（main.py）
+    M->>DB: backup_database() + ensure_schema()
+    M->>S: 初始化 AppState()
+    M->>O: 构造 + refresh()
+    O->>DA: overview_kpis()/core_customer()/monthly_series()/jade_distribution()
+    DA->>DB: get_orders_detail()/get_customer_stats()/get_monthly_summary()/get_product_stats()
+    DB-->>DA: DataFrames
+    DA-->>O: 派生结果(占比/连续月/结构)
+    O->>CH: draw_monthly_combo / draw_jade_donut
+    CH-->>O: 画布就绪
+
+    Note over U,M: 待办项带条件跳转
+    U->>T: 点击「沉睡 N 位」
+    T->>M: goto('customers', customer_filter='sleep')
+    M->>S: set_search('') + set_customer_filter('sleep')
+    M->>C: refresh()
+    C->>DA: customer_stats(months)
+    DA->>DB: get_customer_stats(months)
+    DB-->>DA: 客户统计
+    DA-->>C: 行数据(含占比)
+    C-->>U: 客户列表(仅沉睡) + chips 高亮
+
+    Note over U,M: 记一笔（新增流水，无阻塞弹窗）
+    U->>M: 点击 addRecordBtn
+    M->>M: side_panel.open_for('新增消费记录', fields)
+    U->>M: 填表 + 保存
+    M->>M: confirm()  # 测试可注入恒真
+    M->>DB: get_next_seq() + add_order()  # 扣库存 + 快照
+    M->>M: side_panel.close_panel(); 当前页 refresh()
+
+    Note over U,M: 时间范围切换
+    U->>M: 点击 timeRangeChip(全部→近12个月)
+    M->>S: set_months(12)
+    S-->>C: monthsChanged(12)
+    S-->>M: 当前页 refresh()
+    M->>DA: customer_stats(12)/orders_detail(12)
+    DA->>DB: 带时间过滤查询
+    DB-->>DA: 过滤后数据
+    DA-->>M: 重算金额/占比
+
+    Note over U,M: 全局搜索
+    U->>M: 在 topSearch 输入「客户A」
+    M->>S: set_search('客户A')
+    S-->>C: searchChanged('客户A')
+    C->>DA: customer_stats() + keyword
+    DA-->>C: 命中行
+    C-->>U: 列表过滤结果

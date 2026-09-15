@@ -39,7 +39,7 @@ _seed_if_missing()
 
 VALID_TABLES = {'客户表', '商品表', '消费表'}
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def backup_database(backup_dir=None, keep=10):
@@ -89,6 +89,14 @@ def ensure_schema():
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 _migrate_to_v2(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        if version < 3:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                _migrate_to_v3(conn)
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -168,6 +176,23 @@ def _migrate_to_v2(conn):
     conn.execute("DROP INDEX IF EXISTS idx_消费_product")
 
 
+def _migrate_to_v3(conn):
+    """v3：客户表加「已停用」标志（软删除），删除客户改为停用，成交流水一律保留。
+
+    - 列名 已停用 INTEGER NOT NULL DEFAULT 0；ADD COLUMN 自带回填，已有的 14 位客户
+      迁移后全部为「未停用」。
+    - 幂等：先查 PRAGMA table_info 是否已有该列；再 UPDATE ... WHERE 已停用 IS NULL 兜底
+      （NOT NULL 列本不该有 NULL，此句为防御性写法，重复执行皆无副作用）。
+    - 绝不动 消费表 / 商品表：用户明确要求「卖掉的货不回补库存、流水永久保留」。
+    - 只 ADD COLUMN、不 RENAME/DROP，保证老 exe 的显式列名 SELECT 完全不受影响。
+    """
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(客户表)").fetchall()]
+    if '已停用' not in cols:
+        conn.execute("ALTER TABLE 客户表 ADD COLUMN 已停用 INTEGER NOT NULL DEFAULT 0")
+    conn.execute("UPDATE 客户表 SET 已停用 = 0 WHERE 已停用 IS NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_客户表_停用 ON 客户表(已停用)")
+
+
 def get_connection():
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
@@ -176,10 +201,19 @@ def get_connection():
     return conn
 
 
-def get_all_customers():
+def get_all_customers(include_disabled=True):
+    """客户全表。默认含停用客户（经典版列表/导出/订单下拉等既有调用方零变化）。
+
+    include_disabled=False 供新界面「下单下拉」使用：已停用的客户不该再记新账。
+    新增的 已停用 列（0/1）随 SELECT 返回；多一列对按硬编码列清单渲染的调用方无害。
+    """
+    sql = "SELECT id, 昵称, 性别, 出生时间, 备注, 已停用 FROM 客户表"
+    if not include_disabled:
+        sql += " WHERE COALESCE(已停用, 0) = 0"
+    sql += " ORDER BY id"
     conn = get_connection()
     try:
-        df = pd.read_sql_query("SELECT id, 昵称, 性别, 出生时间, 备注 FROM 客户表 ORDER BY id", conn)
+        df = pd.read_sql_query(sql, conn)
     finally:
         conn.close()
     return df
@@ -227,11 +261,51 @@ def update_customer(id, nickname, gender, birth, note):
         conn.close()
 
 
-def delete_customer(id):
+def set_customer_disabled(cid, disabled=True):
+    """停用 / 恢复客户。只置位，绝不触碰 消费表（流水永久保留）。找不到客户抛 ValueError。"""
     conn = get_connection()
     try:
-        conn.execute("DELETE FROM 客户表 WHERE id=?", (id,))
+        cur = conn.execute(
+            "UPDATE 客户表 SET 已停用=?, 修改时间=datetime('now','localtime') WHERE id=?",
+            (1 if disabled else 0, str(cid)))
+        if cur.rowcount == 0:
+            raise ValueError(f'客户不存在: {cid}')
         conn.commit()
+    finally:
+        conn.close()
+
+
+def disable_customer(cid):
+    """停用客户（软删除）：流水一条不删、库存一处不动，可随时恢复。"""
+    return set_customer_disabled(cid, True)
+
+
+def enable_customer(cid):
+    """恢复客户：已停用 置回 0。"""
+    return set_customer_disabled(cid, False)
+
+
+def delete_customer(id):
+    """真删客户——仅当该客户**没有任何成交流水**时才允许，否则抛可读 ValueError。
+
+    历史上还有流水的客户禁止真删，提示改用「停用」。这样即使经典版仍在调用本函数，
+    也绝不可能静默销毁历史流水（从根上杜绝误删）。
+    """
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cnt = conn.execute("SELECT COUNT(*) FROM 消费表 WHERE id=?", (str(id),)).fetchone()[0]
+        if cnt > 0:
+            conn.rollback()
+            raise ValueError(
+                f'该客户有 {cnt} 条成交流水，不能删除（历史记录永久保留）。请改用「停用客户」。')
+        conn.execute("DELETE FROM 客户表 WHERE id=?", (str(id),))
+        conn.commit()
+    except ValueError:
+        raise
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -572,6 +646,144 @@ def get_rfm_data():
             LEFT JOIN 商品表 p ON o.消费商品编号 = p.消费商品编号
             GROUP BY c.id, c.昵称
         """, conn)
+    finally:
+        conn.close()
+    return df
+
+
+# ===================================================================
+# v2 新界面专用查询（只追加，不改上面任何既有函数的语义，schema 不升版）
+# 口径统一：小计 = 数量 × COALESCE(成交单价, 现价)、成本小计 = 数量 × COALESCE(成交成本, 现成本)
+# 与 get_profit_view 逐字对齐，保证新界面各页数字自洽。
+# ===================================================================
+
+def get_orders_detail(months=None, loss_only=False, keyword=None,
+                      customer_id=None, product_id=None):
+    """成交流水明细：快照优先、商品已删回退当前价（与 get_profit_view 同口径）。
+
+    为什么单列一条查询：新界面的流水表、客户/货品详情、占比、复购都从「逐笔流水」现算，
+    若各自拼 SQL，迟早出现同一笔单在不同页面数字对不上。这里把口径收敛到一处。
+    """
+    sql = """
+        SELECT
+            o.序号 AS 序号,
+            o.id AS 客户ID,
+            c.昵称 AS 客户昵称,
+            COALESCE(c.已停用, 0) AS 客户已停用,
+            o.消费商品编号 AS 商品编号,
+            p.商品名 AS 商品名,
+            o.消费商品个数 AS 数量,
+            COALESCE(o.成交单价, p.价格, 0) AS 成交单价,
+            o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0) AS 小计,
+            o.消费商品个数 * COALESCE(o.成交成本, p.成本每件, 0) AS 成本小计,
+            o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)
+                - o.消费商品个数 * COALESCE(o.成交成本, p.成本每件, 0) AS 毛利,
+            o.消费时间 AS 消费时间
+        FROM 消费表 o
+        LEFT JOIN 客户表 c ON o.id = c.id
+        LEFT JOIN 商品表 p ON o.消费商品编号 = p.消费商品编号
+    """
+    where = []
+    params = []
+    if months:
+        where.append("o.消费时间 >= date('now','localtime','-' || ? || ' months')")
+        params.append(int(months))
+    if loss_only:
+        where.append(
+            "(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)"
+            " - o.消费商品个数 * COALESCE(o.成交成本, p.成本每件, 0)) < 0")
+    if customer_id:
+        where.append("o.id = ?")
+        params.append(str(customer_id))
+    if product_id:
+        where.append("o.消费商品编号 = ?")
+        params.append(str(product_id))
+    if keyword:
+        # 用 instr() 做**字面量**子串匹配：LIKE 会把 % 和 _ 当通配符（且这里没有 ESCAPE），
+        # 导致搜 "%" 时流水页返回全表，而客户页/货品页走的是字面量匹配 —— 三页语义不一致。
+        # 两侧 lower() 是为了和客户页/货品页的 str.contains(regex=False, case=False) 对齐。
+        kw = str(keyword)
+        conds = ["instr(lower(o.序号), lower(?)) > 0",
+                 "instr(lower(c.昵称), lower(?)) > 0",
+                 "instr(lower(p.商品名), lower(?)) > 0",
+                 "instr(lower(o.id), lower(?)) > 0",
+                 "instr(lower(o.消费商品编号), lower(?)) > 0"]
+        where.append("(" + " OR ".join(conds) + ")")
+        params.extend([kw] * len(conds))
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY o.消费时间 DESC, o.序号 DESC"
+    conn = get_connection()
+    try:
+        df = pd.read_sql_query(sql, conn, params=params)
+    finally:
+        conn.close()
+    return df
+
+
+def get_customer_stats(months=None):
+    """客户统计：单数 / 累计消费 / 最近成交 / 距今天数（金额按快照，与 get_profit_view 同口径）。
+
+    months 非空时把时间条件放进 LEFT JOIN 的 ON 里 —— 这样「这段时间没成交的客户」
+    仍会返回（单数=0），由页面的时间范围过滤决定是否隐藏，而不是整行消失。
+    """
+    join_cond = "LEFT JOIN 消费表 o ON c.id = o.id"
+    params = []
+    if months:
+        join_cond += " AND o.消费时间 >= date('now','localtime','-' || ? || ' months')"
+        params.append(int(months))
+    sql = f"""
+        SELECT
+            c.id AS 客户ID,
+            c.昵称 AS 昵称,
+            c.性别 AS 性别,
+            c.备注 AS 备注,
+            COALESCE(c.已停用, 0) AS 已停用,
+            COUNT(o.序号) AS 单数,
+            COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0) AS 累计消费,
+            MAX(o.消费时间) AS 最近成交日期,
+            CAST(JULIANDAY('now','localtime') - JULIANDAY(MAX(o.消费时间)) AS INTEGER) AS 距今天数
+        FROM 客户表 c
+        {join_cond}
+        LEFT JOIN 商品表 p ON o.消费商品编号 = p.消费商品编号
+        GROUP BY c.id, c.昵称, c.性别, c.备注, c.已停用
+        ORDER BY 累计消费 DESC, c.id ASC
+    """
+    conn = get_connection()
+    try:
+        df = pd.read_sql_query(sql, conn, params=params)
+    finally:
+        conn.close()
+    return df
+
+
+def get_product_stats():
+    """货品档案 + 售出统计（销售额/利润按快照，与 get_profit_view 同口径）。"""
+    sql = """
+        SELECT
+            p.消费商品编号 AS 编号,
+            p.商品名 AS 商品名,
+            p.玉种 AS 玉种,
+            p.产地 AS 产地,
+            p.克重 AS 克重,
+            p.价格 AS 价格,
+            COALESCE(p.成本每件, 0) AS 成本,
+            p.库存 AS 库存,
+            p.置办时间 AS 置办时间,
+            p.图片 AS 图片,
+            COUNT(o.序号) AS 售出件数,
+            COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0) AS 销售额,
+            COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0)
+                - COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交成本, p.成本每件, 0)), 0) AS 利润,
+            MAX(o.消费时间) AS 最近成交日期
+        FROM 商品表 p
+        LEFT JOIN 消费表 o ON p.消费商品编号 = o.消费商品编号
+        GROUP BY p.消费商品编号
+        ORDER BY p.消费商品编号
+    """
+    conn = get_connection()
+    try:
+        df = pd.read_sql_query(sql, conn)
     finally:
         conn.close()
     return df

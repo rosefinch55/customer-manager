@@ -1,0 +1,66 @@
+# -*- coding: utf-8 -*-
+"""tests.run_all：一条命令跑全量回归。
+
+用法：
+    python -m tests.run_all                 # pytest 全量 + 工程师的两套 smoke + 图表渲染
+    python -m tests.run_all --pytest-only   # 只跑自建 pytest 套件
+    python -m tests.run_all -k customer     # 透传参数给 pytest
+
+退出码：任一步失败即非 0，便于 CI / 用户自查。
+"""
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.dirname(HERE)
+PY = sys.executable
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+# 无头渲染必须能看到系统字体，否则截图全是方框
+if os.path.isdir(r'C:\Windows\Fonts'):
+    os.environ.setdefault('QT_QPA_FONTDIR', r'C:\Windows\Fonts')
+
+
+def _run(title, cmd):
+    print('\n' + '=' * 78)
+    print(f'>>> {title}')
+    print('    ' + ' '.join(cmd))
+    print('=' * 78)
+    t0 = time.time()
+    proc = subprocess.run(cmd, cwd=PROJECT, env=os.environ.copy())
+    dt = time.time() - t0
+    ok = proc.returncode == 0
+    print(f'<<< {title}: {"PASS" if ok else "FAIL"} ({dt:.1f}s)')
+    return title, ok
+
+
+def main(argv):
+    pytest_only = '--pytest-only' in argv
+    passthrough = [a for a in argv if a != '--pytest-only']
+
+    results = []
+    results.append(_run(
+        'pytest 自建回归套件',
+        [PY, '-m', 'pytest', 'tests', '-v', '-p', 'no:cacheprovider'] + passthrough))
+    if not pytest_only:
+        results.append(_run('经典版冒烟 smoke_test.py', [PY, 'smoke_test.py']))
+        results.append(_run('新界面冒烟 smoke_test_v2.py', [PY, 'smoke_test_v2.py']))
+        results.append(_run('图表渲染 test_charts_render.py', [PY, 'test_charts_render.py']))
+
+    print('\n' + '=' * 78)
+    print('汇总')
+    print('=' * 78)
+    for title, ok in results:
+        print(f'  [{"PASS" if ok else "FAIL"}] {title}')
+    failed = [t for t, ok in results if not ok]
+    if failed:
+        print(f'\n*** 失败 {len(failed)} 项：{failed} ***')
+        return 1
+    print('\n*** 全量回归全部通过 ***')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

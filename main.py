@@ -1,19 +1,17 @@
 # -*- coding: utf-8 -*-
 """客户管理工具：程序入口。
 
-界面组件位于 widgets/，页面位于 pages/，主窗口在 main_window.py，
-数据访问层在 database.py。
+默认打开**新界面**（ui_v2）；`python main.py --classic` 转交经典版（旧界面）。
+经典版也可用 `python main_classic.py` 直接启动 —— 二者完全等价。
 
 启动顺序：自动备份数据库 → 检查并迁移表结构 → 打开主窗口。
 """
 import sys
 import traceback
 
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QColor, QPalette
 
-import database as db
-from main_window import MainWindow
 from utils import log_error
 
 
@@ -23,34 +21,45 @@ def _excepthook(exc_type, exc_value, exc_tb):
     sys.__excepthook__(exc_type, exc_value, exc_tb)
 
 
+def _apply_v2_palette(app):
+    """新界面调色板：贴合设计稿的暖白底 #f4f2ee / 深墨字 #1c1b19。"""
+    p = app.palette()
+    p.setColor(QPalette.ColorRole.Base, QColor('#ffffff'))
+    p.setColor(QPalette.ColorRole.Window, QColor('#f4f2ee'))
+    p.setColor(QPalette.ColorRole.Highlight, QColor('#e9f2ee'))
+    p.setColor(QPalette.ColorRole.HighlightedText, QColor('#2f7a63'))
+    p.setColor(QPalette.ColorRole.Text, QColor('#1c1b19'))
+    p.setColor(QPalette.ColorRole.Button, QColor('#ffffff'))
+    p.setColor(QPalette.ColorRole.ButtonText, QColor('#1c1b19'))
+    p.setColor(QPalette.ColorRole.WindowText, QColor('#1c1b19'))
+    app.setPalette(p)
+
+
 def main():
     sys.excepthook = _excepthook
 
+    classic = '--classic' in sys.argv[1:]
+
     app = QApplication(sys.argv)
     app.setStyle('Fusion')
-    p = app.palette()
-    p.setColor(QPalette.ColorRole.Base, QColor('#ffffff'))
-    p.setColor(QPalette.ColorRole.Window, QColor('#f7f7f5'))
-    p.setColor(QPalette.ColorRole.Highlight, QColor('#f0eeec'))
-    p.setColor(QPalette.ColorRole.HighlightedText, QColor('#2d2d2b'))
-    p.setColor(QPalette.ColorRole.Text, QColor('#2d2d2b'))
-    p.setColor(QPalette.ColorRole.Button, QColor('#ffffff'))
-    p.setColor(QPalette.ColorRole.ButtonText, QColor('#2d2d2b'))
-    p.setColor(QPalette.ColorRole.WindowText, QColor('#2d2d2b'))
-    app.setPalette(p)
 
-    # 先备份再迁移：迁移出问题也能从 backups/ 找回数据
-    try:
-        db.backup_database()
-        db.ensure_schema()
-    except Exception as e:
-        log_error('数据库初始化失败', traceback.format_exc())
-        QMessageBox.critical(None, '启动警告',
-                             f'数据库初始化失败：{e}\n程序将继续打开，但数据可能不完整。')
+    if classic:
+        # 经典版：完全走旧路径，界面一行不改
+        import main_classic
+        main_classic.apply_classic_palette(app)
+        main_classic.startup_database()
+        window = main_classic.build_window()
+    else:
+        # 新界面（默认）
+        import main_classic
+        _apply_v2_palette(app)
+        main_classic.startup_database()
+        from ui_v2.app_window import MainWindowV2
+        window = MainWindowV2()
 
-    window = MainWindow()
     window.show()
     sys.exit(app.exec())
+
 
 if __name__ == '__main__':
     main()

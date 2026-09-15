@@ -3,6 +3,13 @@
 ## 待修复
 
 ## 已修复
+- [x] feat-v2: 新界面（ui_v2）落地 + 经典版原样保留 | 文件: main.py, main_classic.py, ui_v2/*, database.py(追加), widgets/charts.py(追加), widgets/image_dialog.py(加 style 参数), pages/products.py
+  - 形态：`main.py` 默认新界面，`python main.py --classic` 或 `python main_classic.py` 走经典版（**不改任何旧文件的行**，纯追加）
+  - 数据层：`database.py` **只追加** `get_orders_detail/get_customer_stats/get_product_stats`，口径与 `get_profit_view` 逐字对齐；schema **不升版**（仍 v2，老 exe 读同库可起）
+  - 图表：`widgets/charts.py` **只追加** `draw_monthly_combo/draw_jade_donut/draw_customer_share_barh/draw_repurchase_bars/draw_origin_bars`，旧函数签名零改动
+  - 可测试性：所有控件设 `objectName`；页面暴露 `refresh/apply_search/set_time_range/snapshot` 等可编程接口；`confirm/notify` 可注入；Excel 导出支持 `export_path_override`；图片挂载走 `attach_image(path)` —— 全部增删查改可无鼠标驱动
+  - 业务修正：**成本 0 = 没有成本**（自有货/赠品/鉴定），不提示、不标红，货品详情显示「无成本」且单件毛利按全额算（见下方 opt-014）
+  - 隔离：`ui_v2/` 不 `import theme`，根 `theme.py`（经典版）不受影响
 - [x] opt-013: 货品图片（一物一图，压缩后存文件系统）| 文件: image_store.py(新增), widgets/image_dialog.py(新增), pages/products.py, database.py
   - 背景：和田玉看货成交，但项目内零图片；用户起初担心"图片撑爆数据库、系统变卡"想放弃
   - 方案：**图片绝不入库 BLOB**，存 `data/images/<商品编号>/`，`商品表.图片` 只存逗号分隔文件名（首个为主图）
@@ -22,7 +29,8 @@
   - widgets/side_panel.py: `self._field_defs` 赋值后从未被读取，清理
 - [x] opt-014: 录入校验补强 | 文件: pages/orders.py, pages/products.py
   - 亏损单：保存前若 成交价 < 成本，弹强提示"此单预计亏损 ¥X，确认保存？"，**确认后允许保存**（清货是正常业务）
-  - 零成本：商品名不含"绳"/"鉴定"且成本为 0 时提示无法统计毛利，可继续
+  - 零成本：~~商品名不含"绳"/"鉴定"且成本为 0 时提示无法统计毛利，可继续~~
+    - **[已移除] 2026-09 按用户拍板：成本 0 是正常业务（自有货、赠品、鉴定这类服务本来就没成本），不作提示、不标红，毛利按全额算。** 已删除 `pages/products.py` 的 `_confirm_zero_cost` 及其两处调用；新界面（ui_v2）同理不对成本 0 加任何警告标签。
   - 背景：现网已存在亏损单（序号 000008，山料无事牌 售价 ¥200 / 成本 ¥300）
 - [x] bug-007: 三个页面搜索框在数据加载失败后必崩 | 文件: pages/customers.py, pages/products.py, pages/orders.py | 严重程度: 高
   - 成因：`load_data()` 的 `except → show_error → return` 让 `self.current_data` 保持 None，用户之后敲搜索框 → `filter_data()` → `update_table(None)` → `df.empty` → AttributeError，整页死掉

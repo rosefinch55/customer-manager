@@ -287,23 +287,6 @@ class ProductPage(QWidget):
             ('备注', 'textarea', '备注'),
         ]
 
-    def _confirm_zero_cost(self, name, cost):
-        """绳子/鉴定这类无成本商品豁免；其余成本为 0 会污染毛利统计，需显式确认。"""
-        if '绳' in name or '鉴定' in name:
-            return True
-        try:
-            has_cost = bool(float(cost))
-        except (TypeError, ValueError):
-            has_cost = False
-        if has_cost:
-            return True
-        reply = QMessageBox.question(
-            self, '提示', '未填成本将无法统计毛利，是否继续？',
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes
-        )
-        return reply == QMessageBox.StandardButton.Yes
-
     def add_product(self):
         if not self.main_window:
             return
@@ -313,8 +296,6 @@ class ProductPage(QWidget):
     def _save_new_product(self, vals):
         if not vals['商品名'].strip():
             QMessageBox.warning(self, '提示', '商品名不能为空')
-            return False
-        if not self._confirm_zero_cost(vals['商品名'].strip(), vals['成本每件']):
             return False
         try:
             new_id = db.get_next_id('商品表')
@@ -358,8 +339,6 @@ class ProductPage(QWidget):
     def _save_edit_product(self, product_id, images, vals):
         if not vals['商品名'].strip():
             QMessageBox.warning(self, '提示', '商品名不能为空')
-            return False
-        if not self._confirm_zero_cost(vals['商品名'].strip(), vals['成本每件']):
             return False
         try:
             db.update_product(

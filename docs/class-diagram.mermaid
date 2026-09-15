@@ -1,0 +1,133 @@
+classDiagram
+    class AppState {
+        +str search
+        +int months
+        +str customer_filter
+        +str product_filter
+        +bool order_loss_only
+        +str selected_customer_id
+        +str selected_product_id
+        +set_search(text)
+        +set_months(m)
+        +set_customer_filter(k)
+        +set_product_filter(k)
+        +set_order_loss_only(b)
+        +range_label() str
+    }
+
+    class MainWindowV2 {
+        +AppState state
+        +dict pages
+        +SidePanel side_panel
+        +goto(page_key, **filters)
+        +switch_page(key)
+        +export_data()
+    }
+
+    class SideNav
+    class TopBar
+    class Card
+    class KpiCard
+    class ChipBar
+    class DetailPanel
+    class TodoCard
+
+    class BasePage {
+        +confirm(title,msg) bool
+        +notify(title,msg)
+        +refresh()
+        +apply_search(text)
+        +set_time_range(months)
+        +snapshot() dict
+    }
+    class OverviewPage {
+        +kpis() dict
+        +todo_items() list
+        +trigger_todo(i)
+        +core_customer() dict
+        +monthly_series() list
+        +jade_distribution() list
+    }
+    class CustomerPage {
+        +apply_filter(key)
+        +select_customer(cid)
+        +row_count() int
+        +visible_ids() list
+        +current_detail() dict
+    }
+    class ProductPage {
+        +apply_filter(key)
+        +select_product(pid)
+        +attach_image(pid, path)
+        +current_detail() dict
+    }
+    class OrderPage {
+        +set_loss_only(b)
+        +search(text)
+        +row_count() int
+        +visible_seqs() list
+    }
+    class AnalysisPage {
+        +share_data() list
+        +repurchase_data() list
+        +origin_data() list
+    }
+
+    class DataAPI {
+        +customer_stats(months)
+        +product_stats()
+        +orders_detail(months, loss_only, keyword, customer_id, product_id)
+        +overview_kpis(months_last)
+        +core_customer()
+        +todo_items()
+        +monthly_series()
+        +jade_distribution()
+        +origin_distribution()
+        +repurchase_distribution()
+    }
+
+    class Database {
+        +get_orders_detail(months, loss_only, keyword, customer_id, product_id)
+        +get_customer_stats(months)
+        +get_product_stats()
+        +get_monthly_summary()
+        +get_all_customers()
+        +get_all_products()
+        +get_all_orders()
+    }
+
+    class Charts {
+        +draw_monthly_combo(fig, monthly)
+        +draw_jade_donut(fig, labels, vals, colors)
+        +draw_customer_share_barh(fig, df, top_n)
+        +draw_repurchase_bars(fig, labels, vals)
+        +draw_origin_bars(fig, labels, vals, colors)
+        +draw_monthly_trend(fig, monthly)
+        +draw_profit_barh(fig, df, top_n)
+    }
+
+    MainWindowV2 --> AppState : holds
+    MainWindowV2 *-- SideNav
+    MainWindowV2 *-- TopBar
+    MainWindowV2 o-- BasePage : pages
+    MainWindowV2 *-- SidePanel
+    BasePage <|-- OverviewPage
+    BasePage <|-- CustomerPage
+    BasePage <|-- ProductPage
+    BasePage <|-- OrderPage
+    BasePage <|-- AnalysisPage
+    OverviewPage *-- KpiCard
+    OverviewPage *-- TodoCard
+    OverviewPage *-- Card
+    CustomerPage *-- ChipBar
+    CustomerPage *-- DetailPanel
+    ProductPage *-- ChipBar
+    ProductPage *-- DetailPanel
+    CustomerPage ..> DataAPI
+    ProductPage ..> DataAPI
+    OrderPage ..> DataAPI
+    OverviewPage ..> DataAPI
+    AnalysisPage ..> DataAPI
+    DataAPI ..> Database
+    OverviewPage ..> Charts
+    AnalysisPage ..> Charts
