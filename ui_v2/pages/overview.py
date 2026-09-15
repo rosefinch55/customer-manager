@@ -12,8 +12,7 @@ from ui_v2.components.card import Card
 from ui_v2.components.kpi_card import KpiCard
 from ui_v2.components.todo_card import TodoCard
 from ui_v2.components.trail import TrailRow
-from ui_v2.components.section import (fmt_money, make_avatar, InsightBox, TagLabel,
-                                      forward_wheel)
+from ui_v2.components.section import fmt_money, make_avatar, TagLabel, forward_wheel
 from widgets.charts import make_canvas, draw_monthly_combo, draw_jade_donut
 
 
@@ -114,9 +113,6 @@ class OverviewPage(BasePage):
         kl.addWidget(note)
         kl.addStretch()
         card.add(key)
-
-        self.month_insight = InsightBox('')
-        card.add(self.month_insight)
 
         self.mini_stats = QGridLayout()
         self.mini_stats.setContentsMargins(0, 8, 0, 0)
@@ -270,7 +266,6 @@ class OverviewPage(BasePage):
         self.month_canvas.draw()
 
         if ms.empty:
-            self.month_insight.setText('暂无成交数据。')
             for key in self._mini_labels:
                 self._mini_labels[key][0].setText('—')
                 self._mini_labels[key][1].setText('')
@@ -279,14 +274,6 @@ class OverviewPage(BasePage):
         n = len(ms)
         total = float(ms['营业额'].sum())
         zero = int((ms['营业额'] == 0).sum())
-        top = ms.sort_values('营业额', ascending=False).head(2)
-        top2 = float(top['营业额'].sum())
-        pct = (top2 / total * 100) if total else 0
-        months_txt = '、'.join(str(m) for m in top['月份'].tolist())
-        self.month_insight.setText(
-            f"{months_txt} 两个月合计 <b>{fmt_money(top2)}</b>，占全部营业额的 {pct:.0f}%；"
-            f"而 {n} 个月里有 <b>{zero} 个月完全没有成交</b>。")
-
         best_month = ms.loc[ms['营业额'].idxmax()]
         avg = total / n if n else 0
         v0, f0 = self._mini_labels['单月最高']

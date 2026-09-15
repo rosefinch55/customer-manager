@@ -9,7 +9,7 @@ from PyQt6.QtCore import Qt
 from ui_v2 import data_api
 from ui_v2.pages.base import BasePage
 from ui_v2.components.card import Card
-from ui_v2.components.section import InsightBox, forward_wheel
+from ui_v2.components.section import forward_wheel
 from widgets.charts import (
     make_canvas, draw_customer_share_barh, draw_repurchase_bars, draw_origin_bars,
 )
@@ -56,8 +56,6 @@ class AnalysisPage(BasePage):
         self.rep_canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         rep_card.add(self.rep_canvas)
         forward_wheel(self.rep_canvas, scroll)
-        self.rep_insight = InsightBox('')
-        rep_card.add(self.rep_insight)
         split.addWidget(rep_card, 1)
 
         origin_card = Card('产地分布', '按货品件数', variant='card')
@@ -66,8 +64,6 @@ class AnalysisPage(BasePage):
         self.origin_canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         origin_card.add(self.origin_canvas)
         forward_wheel(self.origin_canvas, scroll)
-        self.origin_insight = InsightBox('')
-        origin_card.add(self.origin_insight)
         split.addWidget(origin_card, 1)
 
         lay.addLayout(split)
@@ -88,10 +84,6 @@ class AnalysisPage(BasePage):
         rep = data_api.repurchase_distribution()
         draw_repurchase_bars(self.rep_fig, [r['label'] for r in rep], [r['count'] for r in rep])
         self.rep_canvas.draw()
-        n1 = next((r['count'] for r in rep if r['label'] == '1次'), 0)
-        n4 = next((r['count'] for r in rep if r['label'] == '≥4次'), 0)
-        self.rep_insight.setText(
-            f'<b>{n1} 位客户只买过 1 次</b>，只有 {n4} 位买过 4 次以上。')
 
         # 产地分布
         origin = data_api.origin_distribution()
@@ -99,10 +91,6 @@ class AnalysisPage(BasePage):
         draw_origin_bars(self.origin_fig, [o['label'] for o in origin],
                          [o['count'] for o in origin], colors)
         self.origin_canvas.draw()
-        total = sum(o['count'] for o in origin)
-        labeled = sum(o['count'] for o in origin if o['kind'] != 'unlabeled')
-        self.origin_insight.setText(
-            f'{total} 件里只有 <b>{labeled} 件</b>标了产地。')
 
     # ------------------------------------------------------------------
     # 可编程接口

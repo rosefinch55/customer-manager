@@ -11,7 +11,7 @@ from PyQt6.QtCore import Qt
 
 from ui_v2 import theme
 from ui_v2.components.section import (
-    fmt_money, fmt_money_full, fmt_gram, make_avatar, KVRow, MiniListRow, InsightBox,
+    fmt_money, fmt_money_full, fmt_gram, make_avatar, KVRow, MiniListRow,
     clean_text, disp, TagLabel,
 )
 

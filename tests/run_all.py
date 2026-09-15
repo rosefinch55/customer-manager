@@ -40,10 +40,18 @@ def main(argv):
     pytest_only = '--pytest-only' in argv
     passthrough = [a for a in argv if a != '--pytest-only']
 
+    # --basetemp 必须落在 E 盘，且**每次用全新目录名**：
+    # 本机沙箱对「一次性删除 >50 个文件」抛守卫。测试会把整个 dist/（~300MB、
+    # 1000+ 文件）拷进 tmp_path 启动 EXE，pytest 开跑时会清空的旧 basetemp 正好
+    # 触发该守卫 → 用例 setup 直接崩（假失败，与代码无关）。
+    # 用带时间戳的唯一目录名 → 目标不存在、无需删除 → 不触发守卫 → 干净跑完。
+    # 本机环境硬事实，见 CLAUDE.md「测试」一节。
+    basetemp = os.path.join('E:/tmp', 'pytesttmp_' + time.strftime('%Y%m%d_%H%M%S'))
     results = []
     results.append(_run(
         'pytest 自建回归套件',
-        [PY, '-m', 'pytest', 'tests', '-v', '-p', 'no:cacheprovider'] + passthrough))
+        [PY, '-m', 'pytest', 'tests', '-v', '-p', 'no:cacheprovider',
+         '--basetemp=' + basetemp] + passthrough))
     if not pytest_only:
         results.append(_run('经典版冒烟 smoke_test.py', [PY, 'smoke_test.py']))
         results.append(_run('新界面冒烟 smoke_test_v2.py', [PY, 'smoke_test_v2.py']))

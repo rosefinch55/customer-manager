@@ -200,16 +200,6 @@ QHeaderView::section {{
     border-bottom: 1px solid {LINE};
 }}
 
-/* ======== 洞察块 ======== */
-.insight {{
-    border-left: 3px solid {ACCENT};
-    background: {ACCENT_SOFT};
-    border-radius: 0 {R_MD}px {R_MD}px 0;
-    padding: 14px 16px;
-    font-size: 13px;
-    color: {TEXT};
-}}
-
 /* ======== 告警条 ======== */
 .alertBar {{
     background: #f9ece9;

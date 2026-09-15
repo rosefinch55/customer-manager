@@ -64,7 +64,12 @@ class OrderPage(BasePage):
         self.table.verticalHeader().setDefaultSectionSize(40)
         hdr = self.table.horizontalHeader()
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        for c in (0, 1, 3, 4, 5):
+        # 客户列改成固定 92：ResizeToContents 只按 delegate 的文本宽算（左右各留 ~6px），
+        # 不认 QSS 里 QTableWidget::item 的 12px 左右 padding，实测给到 77px 而
+        # 「邻居家的猫」需要 65+24=89px → 长名字被吃掉一截。
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(1, 92)
+        for c in (0, 3, 4, 5):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         self.table.cellClicked.connect(self._on_cell_clicked)
         card.add(self.table, 1)

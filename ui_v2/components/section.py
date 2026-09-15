@@ -8,7 +8,7 @@ import math
 
 from PyQt6.QtWidgets import (QLabel, QWidget, QHBoxLayout, QVBoxLayout, QFrame,
                              QSizePolicy, QApplication)
-from PyQt6.QtCore import Qt, QRect, QObject, QEvent
+from PyQt6.QtCore import Qt, QRect, QObject, QEvent, QSize
 from PyQt6.QtGui import QPainter, QColor, QLinearGradient, QBrush
 
 from ui_v2 import theme
@@ -94,14 +94,48 @@ def repolish(widget):
 # ===================================================================
 # 小控件
 # ===================================================================
-class InsightBox(QLabel):
-    """设计稿里的 .insight 左绿条提示块（富文本，支持 <b> 高亮）。"""
+class ElidedLabel(QLabel):
+    """单行省略标签：宽度不够时尾部「…」截断，被截断才挂 tooltip 补全名。
+
+    表格里用 setCellWidget 塞的自定义控件不走 QStyledItemDelegate，Qt 不会帮着省略，
+    列一窄就直接把字硬切掉（客户名被切成「羊」「一二」）。名字这种「看全才有用」的
+    字段必须省略号 + 悬停可见全文。
+
+    sizeHint / minimumSizeHint 必须**只看完整文本**：QLabel 的 sizeHint 是按当前 text
+    算的，若让它跟着省略号走，会出现「先被压小 → 省略 → sizeHint 变小 → 布局只给这么
+    点宽 → 永远只有一个『…』」的自锁（实测 14 行里 8 行只剩一个点）。
+    """
 
     def __init__(self, text='', parent=None):
-        super().__init__(text, parent)
-        self.setProperty('class', 'insight')
-        self.setWordWrap(True)
-        self.setTextFormat(Qt.TextFormat.RichText)
+        super().__init__(parent)
+        self._full = text or ''
+        self.setText(self._full)
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self._full),
+                     super().sizeHint().height())
+
+    def minimumSizeHint(self):
+        # 允许布局把它压到 0：窄的时候靠省略号而不是撑破单元格
+        return QSize(0, super().minimumSizeHint().height())
+
+    def setText(self, text):
+        self._full = text or ''
+        self._apply_elide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply_elide()
+
+    def _apply_elide(self):
+        """按当前实际宽度重算省略文本；宽度还没定下来（<=0）时先不动。"""
+        w = self.width()
+        if w <= 0:
+            return
+        elided = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, w)
+        if super().text() != elided:
+            super().setText(elided)
+        self.setToolTip(self._full if elided != self._full else '')
 
 
 class TagLabel(QLabel):

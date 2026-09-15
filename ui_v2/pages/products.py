@@ -74,20 +74,25 @@ class ProductPage(BasePage):
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
         self.table.setColumnCount(7)
-        self.table.setHorizontalHeaderLabels(['编号', '商品名', '玉种', '产地', '克重', '售价', '状态'])
+        # 商品名放第一列且弹性拉伸（历史教训：它曾是 Stretch 但排在 6 个固定列后面，
+        # 在 1152 宽窗口下被挤到 ~30px，名字等于看不见）。编号退居第二列压到 56px。
+        self.table.setHorizontalHeaderLabels(['商品名', '编号', '玉种', '产地', '克重', '售价', '状态'])
         self.table.verticalHeader().setDefaultSectionSize(40)
         hdr = self.table.horizontalHeader()
-        # 商品名弹性吃掉剩余宽度；玉种/产地按**内容自适应**（固定像素会把「金丝玉」挤成「金丝…」）；
-        # 其余列固定并压到刚好，避免 7 列总宽超出容器出现横向滚动/右侧裁切。
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        # 玉种/产地按**内容自适应**（固定像素会把「金丝玉」挤成「金丝…」）；
+        # 编号/克重/售价/状态按 13px 微软雅黑实测「表头 vs 内容最宽」+ 单元格 padding 24
+        # 定死：编号 '000001' 42+24=66 · 克重 表头 26+24=50→56 · 售价 '¥9,999' 40+24=64→68
+        # · 状态 '在库 15' 44+24=68→74。剩下的全给商品名（实测 129px；11 字超长名
+        # 「和田玉白玉修型磨光籽料」需 167px，只能省略号 + 悬停 tooltip，全名在详情面板）。
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)  # 玉种
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)  # 产地
-        for c in (0, 4, 5, 6):
+        for c in (1, 4, 5, 6):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 80)
-        self.table.setColumnWidth(4, 84)
-        self.table.setColumnWidth(5, 78)
-        self.table.setColumnWidth(6, 96)
+        self.table.setColumnWidth(1, 66)
+        self.table.setColumnWidth(4, 56)
+        self.table.setColumnWidth(5, 68)
+        self.table.setColumnWidth(6, 74)
         self.table.cellClicked.connect(self._on_cell_clicked)
         left.add(self.table, 1)
 
@@ -97,7 +102,8 @@ class ProductPage(BasePage):
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left.add(self.empty)
 
-        duo.addWidget(left, 150)
+        # 表格列多（7 列），左卡要比重一点的份额才装得下商品名；详情面板最小宽 320 有兜底
+        duo.addWidget(left, 175)
 
         self.detail = DetailPanel('product')
         self.img_btn = QPushButton('图片')
@@ -145,10 +151,14 @@ class ProductPage(BasePage):
         for i, (_, r) in enumerate(rows.iterrows()):
             pid = str(r['编号'])
             self._row_ids.append(pid)
+            name = clean_text(r['商品名'])
+            name_item = QTableWidgetItem(name)
+            # 超长名在表格里省略号截断，悬停可看全名（详情面板始终显示全名）
+            name_item.setToolTip(name)
+            self.table.setItem(i, 0, name_item)
             id_item = QTableWidgetItem(pid)
             id_item.setForeground(Qt.GlobalColor.gray)
-            self.table.setItem(i, 0, id_item)
-            self.table.setItem(i, 1, QTableWidgetItem(clean_text(r['商品名'])))
+            self.table.setItem(i, 1, id_item)
 
             jade = clean_text(r['玉种']).strip()
             origin = clean_text(r['产地']).strip()

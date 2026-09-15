@@ -21,7 +21,7 @@ import tempfile
 
 from PyQt6.QtCore import Qt, QRect, QPoint
 from PyQt6.QtGui import QFontDatabase, QFontMetrics
-from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
+from PyQt6.QtWidgets import QApplication, QPushButton, QWidget, QLabel
 
 app = QApplication(sys.argv)
 
@@ -118,6 +118,36 @@ def assert_table_fits(table, name):
     print(f'  [{"OK " if ok else "FAIL"}] {name}：列宽合计 {total} ≤ 可视 {vp}，'
           f'横向滚动条 max={hmax}（列宽 {cols}）')
     return ok, cols, total, vp
+
+
+def assert_columns_fit(table, name, skip=()):
+    """逐列断言「列宽 ≥ 最长（表头 vs 内容）+ 单元格左右 padding」。
+
+    用户反馈「客户名字显示不全，列宽太小了」——固定列配小了 Qt 不会报错，只是默默把
+    文字硬切（「¥2,000」→「¥2…」），肉眼不看截图根本发现不了。所以每一列都要有回归线。
+    skip 传弹性列（它的宽度由剩余空间决定，另有专门断言）。
+    """
+    fm = QFontMetrics(table.font())
+    ok = True
+    for c in range(table.columnCount()):
+        if c in skip:
+            continue
+        texts = [table.horizontalHeaderItem(c).text()]
+        for r in range(table.rowCount()):
+            it = table.item(r, c)
+            if it is not None and it.text():
+                texts.append(it.text())
+            cw = table.cellWidget(r, c)
+            if cw is not None:
+                texts.extend(lb.text() for lb in cw.findChildren(QLabel) if lb.text())
+        longest = max(texts, key=lambda x: fm.horizontalAdvance(x))
+        need = fm.horizontalAdvance(longest) + CELL_PAD_X
+        fit = table.columnWidth(c) + TOL >= need
+        ok = ok and fit
+        print(f'  [{"OK " if fit else "FAIL"}] {name}-{table.horizontalHeaderItem(c).text()}列：'
+              f'列宽 {table.columnWidth(c)} ≥ 最长 {longest!r} {fm.horizontalAdvance(longest)}px '
+              f'+ padding {CELL_PAD_X} = {need}')
+    return ok
 
 
 # ===================================================================
@@ -306,8 +336,10 @@ assert sum(o['count'] for o in an.origin_data()) == n_products
 print(f"[OK] 分析页：占比首名 {share[0]['name']} {share[0]['share']:.1f}%；"
       f"复购 {[(r['label'], r['count']) for r in an.repurchase_data()]}；产地合计 {n_products} 件")
 
-# A11. 渲染自查：几何断言（排版缺陷的自动化防线，1440×900 下测量）
-window.resize(1440, 900)
+# A11. 渲染自查：几何断言（排版缺陷的自动化防线）
+# 尺寸必须钉在**用户实机的 1152×720**：之前这里跑 1440×900，客户表多出 150px，
+# 于是「昵称列被挤到 70px、名字全被硬切」在测试里完全测不出来（用户先发现了）。
+window.resize(1152, 720)
 window.show()
 for _ in range(8):
     app.processEvents()
@@ -335,6 +367,34 @@ for r in (0, 1):
     if cw is not None:
         geo_ok &= check_container(cw, f'客户页-占比单元格 第{r + 1} 行（迷你条×百分比）')
 
+ok_fit, _cols, _tot, _vp = assert_table_fits(ctable, '客户页-表格（防横向滚动）')
+geo_ok &= ok_fit
+
+geo_ok &= assert_columns_fit(ctable, '客户页', skip=(1,))
+
+# 昵称列（第 1 列 Stretch）—— 历史缺陷：6 个固定列吃掉 436px，506px 可视宽里只给昵称
+# 剩 70px（单元格实宽 46px），14 行里 13 行名字被**硬切**（「Alicia」→「Sh」，不是省略号）。
+# 两条回归线：① 列宽 ≥ 140（够「5 字名字 + 4 字标签」）
+#            ② 被省略号截断的行数 == 0（ElidedLabel 只在真截断时才挂 tooltip）
+nick_w = ctable.columnWidth(1)
+nick_width_ok = nick_w >= 140
+geo_ok &= nick_width_ok
+print(f'  [{"OK " if nick_width_ok else "FAIL"}] 客户页-昵称列：列宽 {nick_w} ≥ 140（第一列弹性）')
+
+elided = 0
+for r in range(ctable.rowCount()):
+    cw = ctable.cellWidget(r, 1)
+    if cw is None:
+        continue
+    labels = cw.findChildren(QLabel)
+    if labels and labels[0].toolTip():
+        elided += 1
+        print(f'    [FAIL] 第 {r + 1} 行昵称被截断：{labels[0].toolTip()} '
+              f'（格宽 {cw.width()}px）')
+geo_ok &= (elided == 0)
+print(f'  [{"OK " if elided == 0 else "FAIL"}] 客户页-昵称列：{ctable.rowCount()} 行中 '
+      f'{elided} 行被省略号截断（要求 0）')
+
 window.goto('products')
 for _ in range(4):
     app.processEvents()
@@ -342,17 +402,27 @@ ptable = page('products').table
 ok_fit, _cols, _tot, _vp = assert_table_fits(ptable, '货品页-表格（防横向滚动）')
 geo_ok &= ok_fit
 
-# 玉种 / 产地 列不得把最长文本截断（列宽需 >= 最长文本 + 单元格左右 padding 之和）
-fmetrics = QFontMetrics(ptable.font())
-pstats = api.product_stats()
-for cidx, cname in ((2, '玉种'), (3, '产地')):
-    texts = ['—', cname] + [str(v).strip() or '—' for v in pstats[cname].tolist()]
-    longest = max(fmetrics.horizontalAdvance(t) for t in texts)
-    need = longest + CELL_PAD_X
-    fit = ptable.columnWidth(cidx) + TOL >= need
-    geo_ok &= fit
-    print(f'  [{"OK " if fit else "FAIL"}] 货品页-{cname}列：列宽 {ptable.columnWidth(cidx)} '
-          f'≥ 最长文本 {longest} + padding {CELL_PAD_X} = {need}')
+# 玉种 / 产地 列按内容自适应，其余固定列逐列断言不截断（含「¥2,000 被切成 ¥2…」的回归）
+geo_ok &= assert_columns_fit(ptable, '货品页', skip=(0,))
+
+# 流水页：客户列历史缺陷同客户页（ResizeToContents 不认 QSS 的 12px 单元格 padding，
+# 给到 77px 而「邻居家的猫」需要 89px）；货品列弹性，另有不越界断言兜底。
+window.goto('orders')
+for _ in range(4):
+    app.processEvents()
+otable = page('orders').table
+ok_fit, _cols, _tot, _vp = assert_table_fits(otable, '流水页-表格（防横向滚动）')
+geo_ok &= ok_fit
+geo_ok &= assert_columns_fit(otable, '流水页', skip=(2,))
+
+# 商品名列（第 0 列 Stretch）必须有真实可读宽度 —— 历史缺陷：它曾是 Stretch 但排在
+# 6 个固定列后面，被挤到 ~30px，名字等于看不见（用户反馈「表格没有货品名字」）。
+# 110px ≈ 7 个中文字（当前 22 件货品里 21 件完整可见，仅 11 字超长名省略号 + tooltip 兜底）。
+name_w = ptable.columnWidth(0)
+name_fit = name_w >= 110
+geo_ok &= name_fit
+print(f'  [{"OK " if name_fit else "FAIL"}] 货品页-商品名列：列宽 {name_w} ≥ 110'
+      f'（第一列弹性，历史缺陷回归线）')
 
 assert geo_ok, '几何断言失败（见上方 [FAIL] 明细）'
 print('[OK] 几何断言全部通过（不越界 / 不重叠 / 无横向滚动 / 列不截断）')

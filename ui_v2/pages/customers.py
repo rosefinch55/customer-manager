@@ -3,7 +3,7 @@
 import pandas as pd
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
-    QPushButton, QLabel, QHeaderView, QAbstractItemView
+    QPushButton, QLabel, QHeaderView, QAbstractItemView, QSizePolicy
 )
 from PyQt6.QtCore import Qt
 
@@ -15,7 +15,9 @@ from ui_v2.pages.base import BasePage
 from ui_v2.components.card import Card
 from ui_v2.components.chip_bar import ChipBar
 from ui_v2.components.detail_panel import DetailPanel
-from ui_v2.components.section import fmt_money, MiniBar, TagLabel, repolish, clean_text
+from ui_v2.components.section import (
+    fmt_money, MiniBar, TagLabel, repolish, clean_text, ElidedLabel,
+)
 
 CUSTOMER_FIELDS = [
     ('昵称', 'text', '昵称'),
@@ -83,15 +85,21 @@ class CustomerPage(BasePage):
         self.table.setHorizontalHeaderLabels(['编号', '昵称', '单数', '累计消费', '占比', '最近成交'])
         self.table.verticalHeader().setDefaultSectionSize(40)
         hdr = self.table.horizontalHeader()
-        # 昵称留作弹性列；其余固定宽度，保证「占比」那条迷你条有稳定宽度（否则被压到与数字重叠）
+        # 昵称是唯一弹性列，其余固定。固定列合计必须给昵称留够位置：原先
+        # 80+56+92+120+88=436 在 506px 可视宽里只给昵称剩 70px（单元格实宽 46px），
+        # 14 行里 13 行名字被**硬切**（「Alicia」→「Sh」）。
+        # 现在按 13px 微软雅黑实测（单元格左右 padding 各 12px，可用文本宽 = 列宽 - 24）：
+        #   编号 '000001' 42 + 24 = 66 · 单数 表头 24 + 24 = 48 · 累计消费 '¥12.34万' 58 + 24 = 82
+        #   占比 迷你条 40 + 内边距 20 = 60 → 76 留裕量 · 最近成交 '244 天前' 51 + 24 = 78
+        #   合计 350 → 昵称 156px（单元格 132px，实测最宽需求「客户F + 沉睡」= 97px）
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         for c in (0, 2, 3, 4, 5):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 80)
-        self.table.setColumnWidth(2, 56)
-        self.table.setColumnWidth(3, 92)
-        self.table.setColumnWidth(4, 120)
-        self.table.setColumnWidth(5, 88)
+        self.table.setColumnWidth(0, 68)
+        self.table.setColumnWidth(2, 50)
+        self.table.setColumnWidth(3, 82)
+        self.table.setColumnWidth(4, 76)
+        self.table.setColumnWidth(5, 78)
         self.table.cellClicked.connect(self._on_cell_clicked)
         left.add(self.table, 1)
 
@@ -183,15 +191,19 @@ class CustomerPage(BasePage):
 
             name_w = QWidget()
             nl = QHBoxLayout(name_w)
-            nl.setContentsMargins(12, 0, 0, 0)
+            nl.setContentsMargins(12, 0, 8, 0)
             nl.setSpacing(6)
-            name_lbl = QLabel(clean_text(r['昵称']))
+            # ElidedLabel 而非 QLabel：单元格里的自绘控件不会自动省略，窄了就把名字硬切
+            name_lbl = ElidedLabel(clean_text(r['昵称']))
             if int(r.get('已停用', 0) or 0) == 1:
                 name_lbl.setStyleSheet(f'color:{theme.MUTED};')
             nl.addWidget(name_lbl)
             tag = _cust_tag(r, i)
             if tag:
-                nl.addWidget(TagLabel(tag[0], tag[1]))
+                tag_lbl = TagLabel(tag[0], tag[1])
+                # 标签占的宽度是固定的，空间不够时只让名字（ElidedLabel）缩，标签不许被压变形
+                tag_lbl.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+                nl.addWidget(tag_lbl)
             nl.addStretch()
             name_w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             self.table.setCellWidget(i, 1, name_w)
