@@ -56,15 +56,37 @@ def set_app_user_model_id(app_id='JadeLedger.CustomerCRM'):
         return False       # 非 Windows / 老系统：降级，不影响启动
 
 
-def app_icon_pixmap(size):
-    """按指定像素尺寸渲染品牌区小图标；源图缺失时返回 None 让调用方降级。"""
-    from PyQt6.QtGui import QPixmap
+def app_icon_pixmap(size, dpr=1.0):
+    """按指定**逻辑像素**尺寸渲染品牌区小图标；源图缺失时返回 None 让调用方降级。
+
+    两个必须同时满足的点，否则用户看到的就是「模糊」：
+
+    1. 缩放源要取**最大帧**。QPixmap(path) 读 ico 只拿最小帧（16×16），
+       放大到 30px 必然发糊；走 QIcon.pixmap(256) 拿最大帧再 SmoothTransformation 缩小。
+    2. 要按**设备像素比**出图。用户屏是 125% 缩放（dpr=1.25），若只给 30 物理像素，
+       Qt 会把它拉到 37.5 设备像素显示 —— 又是一次放大、又糊。这里按 size*dpr 出
+       物理像素，再用 setDevicePixelRatio(dpr) 声明逻辑尺寸，Qt 才 1:1 贴图。
+    """
+    from PyQt6.QtCore import Qt, QSize
+    from PyQt6.QtGui import QIcon, QPixmap
+
     path = resource_path('app_icon.ico')
     if not os.path.exists(path):
         return None
-    pm = QPixmap(path)
-    if pm.isNull():
+    try:
+        dpr = max(1.0, float(dpr))
+    except (TypeError, ValueError):
+        dpr = 1.0
+    px = max(1, int(round(size * dpr)))     # 目标物理像素
+    icon = QIcon(path)
+    src = icon.pixmap(QSize(256, 256))      # 取最大帧作为缩放源
+    if src.isNull():
         return None
-    from PyQt6.QtCore import Qt
-    return pm.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
-                     Qt.TransformationMode.SmoothTransformation)
+    if src.width() < px:                    # ico 最大帧都小于目标（异常情况），退回直接加载
+        src = QPixmap(path)
+        if src.isNull():
+            return None
+    pm = src.scaled(px, px, Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation)
+    pm.setDevicePixelRatio(dpr)
+    return pm

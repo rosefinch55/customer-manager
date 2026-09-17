@@ -160,8 +160,15 @@ def test_icon_helpers_work_in_source(qt_app):
     pm = app_icon_pixmap(30)
     assert pm is not None and not pm.isNull(), 'app_icon_pixmap(30) 返回 None/空图'
     assert pm.width() == 30, f'品牌区图标宽度应为 30，实际 {pm.width()}'
+    # 125% 缩放屏（dpr=1.25）：必须出 38 物理像素并声明 dpr，否则显示时被放大 → 模糊
+    hi = app_icon_pixmap(30, 1.25)
+    assert hi is not None and not hi.isNull(), 'app_icon_pixmap(30, 1.25) 返回空图'
+    assert hi.width() == 38, f'dpr=1.25 时应出 38 物理像素，实际 {hi.width()}'
+    assert abs(hi.devicePixelRatio() - 1.25) < 1e-6, 'dpr=1.25 未写回 devicePixelRatio'
+    assert abs(hi.deviceIndependentSize().width() - 30) < 0.6, '逻辑尺寸应仍是 30'
     print(f'[OK] 图标链路（源码）：resource_path → {os.path.basename(path)}；'
-          f'app_icon() 非空；app_icon_pixmap(30) → {pm.width()}×{pm.height()}')
+          f'app_icon() 非空；app_icon_pixmap(30) → {pm.width()}×{pm.height()}；'
+          f'dpr1.25 → {hi.width()}px 物理/@1.25')
 
 
 # ==========================================================================

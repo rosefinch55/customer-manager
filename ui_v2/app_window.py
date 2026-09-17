@@ -125,7 +125,8 @@ class MainWindowV2(QMainWindow):
         # 品牌图标：优先用 app_icon.ico 缩放渲染；资源缺失才退回绿色渐变方块
         mark = QLabel()
         mark.setFixedSize(30, 30)
-        pm = app_icon_pixmap(30)
+        # 按屏幕缩放比出图（125% 缩放下若只给 30 物理像素，会被拉到 37.5 显示 → 发虚）
+        pm = app_icon_pixmap(30, mark.devicePixelRatioF())
         if pm is not None and not pm.isNull():
             mark.setPixmap(pm)
             mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
