@@ -108,7 +108,7 @@ def test_data_failure_then_filter_does_not_crash(win, qt_app, monkeypatch):
 
     # 搜索路径
     captured.clear()
-    win.search_box.setText('客户A')
+    win.search_box.setText('000001')
     _pump(qt_app)
     assert captured, '搜索槽里的异常未被兜底 excepthook 捕获'
 

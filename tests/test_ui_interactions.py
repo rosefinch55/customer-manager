@@ -56,16 +56,16 @@ def test_top_search_filters_three_pages(win, qt_app):
     """全局搜索必须真的过滤 客户 / 货品 / 流水 三页。"""
     # 客户页
     win.goto('customers')
-    win.search_box.setText('客户A')
+    win.search_box.setText('000001')
     _pump(qt_app)
-    exp_cust = H.compute_customer_rows(keyword='客户A')
+    exp_cust = H.compute_customer_rows(keyword='000001')
     got_cust = win.pages['customers'].row_count()
     assert got_cust == len(exp_cust), (got_cust, len(exp_cust))
-    assert got_cust > 0, '「客户A」应当至少命中一位客户'
+    assert got_cust > 0, '「000001」应当至少命中一位客户'
 
     # 流水页
     win.goto('orders')
-    exp_ord = H.compute_orders(keyword='客户A')
+    exp_ord = H.compute_orders(keyword='000001')
     assert win.pages['orders'].row_count() == len(exp_ord), (
         win.pages['orders'].row_count(), len(exp_ord))
 
@@ -88,7 +88,7 @@ def test_top_search_filters_three_pages(win, qt_app):
 def test_top_search_autojump_from_overview(win, qt_app):
     """在概览/分析页输入搜索词，应自动跳到客户页（照抄设计稿行为）。"""
     win.goto('overview')
-    win.search_box.setText('客户A')
+    win.search_box.setText('000001')
     _pump(qt_app)
     assert win._current_key == 'customers', win._current_key
     win.search_box.setText('')

@@ -275,7 +275,7 @@ print('[OK] 时间范围循环回到「全部时间」，客户行数复原')
 # A8. 全局搜索跨三页
 window.state.set_search('')  # 先清空
 window.goto('customers')
-page('customers').apply_search('客户A')
+page('customers').apply_search('000001')
 assert '000001' in page('customers').visible_ids(), page('customers').visible_ids()
 c_orders = len(api.orders_detail(customer_id='000001'))
 window.goto('orders')
@@ -375,7 +375,7 @@ geo_ok &= ok_fit
 geo_ok &= assert_columns_fit(ctable, '客户页', skip=(1,))
 
 # 昵称列（第 1 列 Stretch）—— 历史缺陷：6 个固定列吃掉 436px，506px 可视宽里只给昵称
-# 剩 70px（单元格实宽 46px），14 行里 13 行名字被**硬切**（「Alicia」→「Sh」，不是省略号）。
+# 剩 70px（单元格实宽 46px），14 行里 13 行名字被**硬切**（「Alicia」→「Al」，不是省略号）。
 # 两条回归线：① 列宽 ≥ 140（够「5 字名字 + 4 字标签」）
 #            ② 被省略号截断的行数 == 0（ElidedLabel 只在真截断时才挂 tooltip）
 nick_w = ctable.columnWidth(1)

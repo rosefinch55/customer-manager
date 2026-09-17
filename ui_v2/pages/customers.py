@@ -88,7 +88,7 @@ class CustomerPage(BasePage):
         hdr = self.table.horizontalHeader()
         # 昵称是唯一弹性列，其余固定。固定列合计必须给昵称留够位置：原先
         # 80+56+92+120+88=436 在 506px 可视宽里只给昵称剩 70px（单元格实宽 46px），
-        # 14 行里 13 行名字被**硬切**（「Alicia」→「Sh」）。
+        # 14 行里 13 行名字被**硬切**（「Alicia」→「Al」）。
         # 列宽一律运行时量（_fill_table 末尾调 _fit_columns），这里只定模式 + 兜底宽度。
         # 昵称列（c1）原为 Stretch：余量被它独占，其它列挤在左侧，而长昵称在窄窗口下
         # 仍被 ElidedLabel 截断（'Sher...'）。统一改 Fixed，由量测决定、余量按比例铺满。

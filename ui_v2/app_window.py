@@ -189,7 +189,7 @@ class MainWindowV2(QMainWindow):
 
         self.search_box = QLineEdit()
         self.search_box.setObjectName('topSearch')
-        self.search_box.setPlaceholderText('搜客户、货品、单号 —— 试试「客户A」')
+        self.search_box.setPlaceholderText('搜客户、货品、单号 —— 试试「籽料」')
         self.search_box.setClearButtonEnabled(True)
         self.search_box.textChanged.connect(self.on_search)
         lay.addWidget(self.search_box, 1)
