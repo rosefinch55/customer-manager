@@ -69,6 +69,15 @@ tests/                pytest 回归套件（78 用例）+ run_all.py + TEST_PLAN
 8. **图片绝不进数据库**：压缩后存 `data/images/<商品编号>/`，`商品表.图片` 只存逗号分隔文件名。DB 体积实测入库 16 张图增长 0 字节。
 9. **滚轮**：matplotlib 画布会吞滚轮事件（光标停在图表上页面滚不动）。所有图表画布已装 `WheelToScrollFilter`（`section.py` 的 `forward_wheel(canvas, scroll_area)`）——新增图表页面时**必须装**。
 10. **不新增第三方依赖**；图表用 matplotlib，不引入 pyqtgraph/QtCharts。
+11. **表格列宽不许硬编码、也不许"猜"padding**（耗时三轮的真教训，详见 `ui_v2/columns.py` 顶部注释）：
+    - 扣除量从 `theme.V2_STYLESHEET` **解析** `QTableWidget::item` 的 padding（12px/侧），别写死 24/30，更别用
+      `QStyle.SE_ItemViewItemText` 去量——在 QSS 下它量出的矩形等于整格宽，**单侧扣除恒为 0**，判据反而更乐观、直接漏判。
+    - **`ElidedLabel`/`TagLabel` 的 `sizeHint()` 必须 +2px**：`horizontalAdvance()` 是取整后的整数，真实文本宽常是小数；
+      标签按整数宽布局时 `elidedText(文本, 整数)` 拿整数比小数（40 vs 40.4）判「放不下」→ **无论列多宽都出省略号**。
+      这是「加宽列一直无效」的根因，别再去调列宽。
+    - `cellWidget` 列（名字 + 行内标签）不走 delegate：用 `columns.widget_width()` 量控件 `sizeHint` + chrome(=2×padding)，
+      且必须**补一轮延迟重算**（标签 QSS 字体未 polish 前 `sizeHint` 偏小，会把「在库 1」这类标签裁掉）。
+    - 判据不能只看 `elidedText`：cellWidget 列要读渲染后的真实结果——`ElidedLabel` **只在被截断时**才挂 `toolTip()`。
 
 ### 明确不做的（用户已砍掉，别自作主张加回）
 
@@ -105,15 +114,20 @@ $PY -m PyInstaller --noconfirm "客户管理工具-both.spec"   # 双 Analysis +
 
 ## 当前状态（2026-09-17 交付）
 
-- **本次交付**：玉种/产状分离（schema v4）+ 列宽/克重/面板联动/图标修复 + 品牌区「玉鉴」+ 图标打包修复 + 列宽二次定版（去 Stretch）
+- **本次交付**：玉种/产状分离（schema v4）+ 列宽/克重/面板联动/图标修复 + 品牌区「玉鉴」+ 图标打包修复 + **列宽三次修复（真根因定版）**
 - **新界面**：
-  - 货品 7 列：**商品名 Fixed 200** / 编号 72 / 玉种 ResizeToContents / 产状 ResizeToContents / 克重 62 / 售价 70 / 状态 74 ——商品名**不再 Stretch**（原 203px 内容最长 167 留 36 死区看着别扭）
-  - 流水 6 列：**货品 Fixed 280** / 客户 150 / 序号 90 / 数量 58 / 小计 74 / 成交时间 130 ——货品**不再 Stretch**（原 552px 内容最长 167 留 385 死区极难看）
+  - **列宽全部改由代码实算，不再有任何硬编码宽度**（见铁律 11）：三表列一律 `Fixed`，宽度 = 按当前字体 +
+    从 QSS 解析的 `::item` padding 算出的"不截断宽"，再 `fill_viewport` 按权重把余量铺满可视宽（消灭右侧死区）；
+    收缩受 `min_widths` 约束、**绝不压到会截断**（压不下就出滚动条，宁滚不截）。cellWidget 列走 `widget_width()`。
+  - 货品 7 列：商品名 / 编号 / 玉种 / 产状 / 克重 / 售价 / 状态；流水 6 列：序号 / 客户 / 货品 / 数量 / 小计 / 成交时间
+  - 实测（H=487/488 窗口）：客户 sum 551/552 · 货品 617/619 · 流水 968/970，**0 截断 · 0 压缩 · 无横向滚动条**
   - 产地移出表格（改在编辑表单与右侧详情面板看填）；克重为「填写」勾选框（不勾 = NULL，显示 —）
   - 右侧编辑面板在切换列表行或切页时自动收起；标题栏/任务栏/品牌区均为玉器图标（**任务栏必须 set_app_user_model_id**，见 ui_v2/icon_util.py）
 - **数据库**：`dist/customer.db` 与源码 `customer.db` 均已 v4；商品表 23 件中 **14 件有产状**（籽料 7 / 山料 5 / 山流水 2，未指定 9）
   - 两库已**完全一致**（2026-09-17 合入）：16 客户 / 23 商品 / 24 流水；正式库已含用户 09-16 晚在源码版补录的玉种/产地（14 件）与 3 条新增数据
-- **git**：`8e92ceb`（列宽二次修复）；上一个 `66a6c2c`（图标打包 fix + spec 入库）；再前 `d64b957`（7 列定版）；回滚点 `4fc0a04` / `ac7308f`
+- **git**：`3cc08b4`（图标 DPR 出图）· `bf180ec`（**列宽真根因定版**）· `9d96fa1`（列宽二次修复）；回滚点 `8e92ceb` / `66a6c2c` / `d64b957` / `4fc0a04` / `ac7308f`
+  - 本地 main **领先 origin 15 个提交未推**；2026-09-17 实测 `github.com:443` 连不上（curl 超时、无代理），**推不上去**，联网后 `git push origin main` 即可
+  - `.gitignore` 已加 `customer.db.*` / `*.bak*` / `验收证据-*/` / `scripts/temp/shots/`——含真实客户信息，严禁入库
 - 备份链在 `dist/`：`备份-20260917/`（7 列首版）· `备份-20260917-图标修复前/`（7 列+图标坏）· `customer.db.pre-v4升级备份-20260917`（v4 升级前）· `customer.db.bak-合入前-20260917` + `customer.db.bak-商品合入前-20260917`（数据合入前，旧值全在里面）· 更早见 `备份-20260915/`
 - 桌面 `客户管理工具.exe.lnk` → `dist\客户管理工具.exe`（本次替换已自动生效）；经典版从 `dist/客户管理工具-经典版.exe` 打开
 
