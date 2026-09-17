@@ -277,13 +277,17 @@ window.state.set_search('')  # 先清空
 window.goto('customers')
 page('customers').apply_search('000001')
 assert '000001' in page('customers').visible_ids(), page('customers').visible_ids()
-c_orders = len(api.orders_detail(customer_id='000001'))
+# 流水页搜索走 keyword（字面量、全文本列并集），不是 customer_id 精确过滤：
+# 搜 '000001' 会同时命中「客户ID=000001」的 4 条 + 「序号=000001」的 1 条 = 5 条。
+# 期望值必须用同一口径，否则是断言写错而非功能错。
+c_orders = len(api.orders_detail(keyword='000001'))
 window.goto('orders')
 assert page('orders').row_count() == c_orders, (page('orders').row_count(), c_orders)
 window.goto('products')
 page('products').apply_search('籽料')
 assert page('products').row_count() > 0
-print(f"[OK] 全局搜索：客户命中 000001；流水命中 {c_orders} 条；货品「籽料」命中 {page('products').row_count()} 件")
+print(f"[OK] 全局搜索：客户命中 000001；流水命中 {c_orders} 条（含序号命中）；"
+      f"货品「籽料」命中 {page('products').row_count()} 件")
 window.state.set_search('')
 
 # A8b. 搜索必须是「字面量」语义：% _ \ 不得被当通配符，且三页一致
