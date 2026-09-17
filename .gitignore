@@ -7,6 +7,9 @@ __pycache__/
 dist/
 build/
 *.spec
+# 例外：手写的打包 spec 是构建配方，必须入库（曾因未跟踪而 icon 修复无处落地）
+!客户管理工具.spec
+!客户管理工具-both.spec
 *.exe
 
 # 数据

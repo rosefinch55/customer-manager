@@ -123,6 +123,48 @@ def test_dist_present_and_exes_launchable(tmp_path):
 
 
 # ==========================================================================
+# 3b. 打包必须带上图标资源（回归：曾漏打导致三处图标全消失）
+# ==========================================================================
+def test_dist_bundles_icon_resource(qt_app):
+    """打包产物 _internal/ 下必须有 app_icon.ico。
+
+    历史缺陷：spec 的 datas 只打了 customer.db，没打 app_icon.ico。于是
+    标题栏图标 + 任务栏图标 + 品牌区 logo **三处同时消失**，而且**只在打包后复现**
+    （源码运行读项目根的同名文件，一切正常），肉眼验收 exe 才发现。
+    注意 icon= 参数只把 ico 嵌进 exe 资源（资源管理器/任务栏回退用），
+    程序内 app_icon()/app_icon_pixmap() 读的是 sys._MEIPASS 下的**文件**，两回事。
+    """
+    ico = os.path.join(DIST_INTERNAL, 'app_icon.ico')
+    assert os.path.exists(ico), (
+        f'打包产物缺少图标资源：{ico}\n'
+        f'→ 检查 客户管理工具-both.spec 的 Analysis(datas=...) 是否包含 app_icon.ico')
+    assert os.path.getsize(ico) > 1000, f'图标文件异常（过小）：{os.path.getsize(ico)} B'
+
+    from PyQt6.QtGui import QIcon, QPixmap
+    ic = QIcon(ico)
+    assert not ic.isNull(), 'QIcon 无法加载打包内的 app_icon.ico'
+    sizes = [(s.width(), s.height()) for s in ic.availableSizes()]
+    assert sizes, 'QIcon 未解析出任何尺寸（ico 可能损坏）'
+    pm = QPixmap(ico)
+    assert not pm.isNull() and pm.width() > 0, 'QPixmap 无法加载打包内的图标'
+    print(f'[OK] dist 图标资源：_internal/app_icon.ico {os.path.getsize(ico)} B，'
+          f'QIcon 含尺寸 {sizes}，QPixmap {pm.width()}×{pm.height()}')
+
+
+def test_icon_helpers_work_in_source(qt_app):
+    """源码运行下 app_icon() / app_icon_pixmap(30) 必须可用（守住资源定位链路）。"""
+    from ui_v2.icon_util import app_icon, app_icon_pixmap, resource_path
+    path = resource_path('app_icon.ico')
+    assert os.path.exists(path), f'resource_path 未定位到图标：{path}'
+    assert not app_icon().isNull(), 'app_icon() 返回空 QIcon'
+    pm = app_icon_pixmap(30)
+    assert pm is not None and not pm.isNull(), 'app_icon_pixmap(30) 返回 None/空图'
+    assert pm.width() == 30, f'品牌区图标宽度应为 30，实际 {pm.width()}'
+    print(f'[OK] 图标链路（源码）：resource_path → {os.path.basename(path)}；'
+          f'app_icon() 非空；app_icon_pixmap(30) → {pm.width()}×{pm.height()}')
+
+
+# ==========================================================================
 # 4. 三条入口的真实启动探针
 # ==========================================================================
 _PROBE = r'''

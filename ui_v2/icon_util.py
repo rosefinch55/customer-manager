@@ -9,12 +9,24 @@ import sys
 
 
 def resource_path(name):
-    """返回随包分发资源的绝对路径（找不到也返回一个合理路径，由调用方兜底）。"""
+    """返回随包分发资源的绝对路径（按候选顺序取第一个真实存在的）。
+
+    候选：exe 同级 → sys._MEIPASS（PyInstaller onedir 解包目录 _internal）→ 项目根。
+    都不存在时返回首选路径，由调用方兜底（QIcon 空 / pixmap None）。
+    历史坑：spec 的 datas 漏打 app_icon.ico → _MEIPASS 下查无此文件，
+    标题栏 + 任务栏 + 品牌区三处图标会同时消失，且**只在打包后复现**。
+    """
+    cands = []
+    if getattr(sys, 'frozen', False):
+        cands.append(os.path.join(os.path.dirname(sys.executable), name))
     if hasattr(sys, '_MEIPASS'):
-        return os.path.join(sys._MEIPASS, name)
-    # ui_v2/icon_util.py → 项目根
+        cands.append(os.path.join(sys._MEIPASS, name))
     here = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(os.path.dirname(here), name)
+    cands.append(os.path.join(os.path.dirname(here), name))
+    for p in cands:
+        if os.path.exists(p):
+            return p
+    return cands[0]
 
 
 def app_icon():
