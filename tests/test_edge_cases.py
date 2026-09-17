@@ -235,6 +235,9 @@ def test_search_no_result(win, qt_app):
 
 
 def test_search_special_chars_no_crash(win, qt_app):
+    # 基线随真实库走：用户会正常增删数据，不能硬编码行数（曾因用户加 1 位客户
+    # 而 14≠15 误报）。只要求「特殊字符搜索前后表行数不变」——这才是本用例的本意。
+    n0 = len(H.raw_customers())
     win.goto('customers')
     weird = ["'; DROP TABLE 客户表; --", '%', '_', '\\', '%%%', '"', "'", '😀']
     for w in weird:
@@ -246,7 +249,7 @@ def test_search_special_chars_no_crash(win, qt_app):
     win.search_box.setText('')
     _pump(qt_app)
     # 表还在（SQL 注入式文本不应破坏库）
-    assert len(H.raw_customers()) == 14
+    assert len(H.raw_customers()) == n0, f'行数变化: {n0} -> {len(H.raw_customers())}'
     print('[OK] 特殊字符搜索：8 种输入 × 三页均不崩溃，数据表未被破坏')
 
 

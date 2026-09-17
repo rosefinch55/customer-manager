@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QColor, QPalette
 
 from utils import log_error
+from ui_v2.icon_util import app_icon, set_app_user_model_id
 
 
 def _excepthook(exc_type, exc_value, exc_tb):
@@ -42,6 +43,10 @@ def main():
 
     app = QApplication(sys.argv)
     app.setStyle('Fusion')
+    # 图标：先声明 AppUserModelID，再设**应用级**图标（只设窗口级的话，
+    # 任务栏仍会显示宿主 python.exe 的图标）。详见 icon_util.set_app_user_model_id。
+    set_app_user_model_id()
+    app.setWindowIcon(app_icon())
 
     if classic:
         # 经典版：完全走旧路径，界面一行不改

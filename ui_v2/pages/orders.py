@@ -68,8 +68,16 @@ class OrderPage(BasePage):
         # 不认 QSS 里 QTableWidget::item 的 12px 左右 padding，实测给到 77px 而
         # 「邻居家的猫」需要 65+24=89px → 长名字被吃掉一截。
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(1, 92)
-        for c in (0, 3, 4, 5):
+        self.table.setColumnWidth(1, 108)
+        # 成交时间由 ResizeToContents 改固定宽：该模式只按 delegate 文本宽算（不含 QSS
+        # 的 12px 左右 padding），'2026-09-15' 需 74px 却只给 ~62px → 末尾被吃掉
+        # （用户反馈「成交时间展示不全」）。固定 110 给足 74 + 24 padding = 98 还有余量。
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(5, 110)
+        # 序号也留裕量：贴边 72 时 '000022' 实测会被 ElideRight 吃掉尾数（同客户页编号列问题）
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(0, 78)
+        for c in (3, 4):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
         self.table.cellClicked.connect(self._on_cell_clicked)
         card.add(self.table, 1)
@@ -175,6 +183,8 @@ class OrderPage(BasePage):
 
     def _on_cell_clicked(self, row, _col):
         if 0 <= row < len(self._row_seqs):
+            # 点左侧列表换流水时，右侧若正开着编辑表单则自动收起（避免改错单）
+            self.close_panel()
             self.state.selected_order_seq = self._row_seqs[row]
 
     # ------------------------------------------------------------------

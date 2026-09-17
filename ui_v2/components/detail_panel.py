@@ -30,12 +30,13 @@ def _clear_layout(layout):
 
 
 class DetailPanel(QFrame):
-    def __init__(self, entity, parent=None):
+    def __init__(self, entity, parent=None, min_width=320):
         super().__init__(parent)
         self.entity = entity
         self.setObjectName(f'detail_{entity}')
         self.setProperty('class', 'card')
-        self.setMinimumWidth(320)
+        # 默认 320；货品页列多（7 列），需要把详情收窄给左列表腾出商品名宽度
+        self.setMinimumWidth(min_width)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 20, 20, 20)
@@ -66,7 +67,7 @@ class DetailPanel(QFrame):
         键名沿用**数据库中文列名**，直接来自顾客/货品统计行 `to_dict()`：
           · 客户：客户ID / 昵称 / 性别 / 备注 / 已停用 / 单数 / 累计消费 /
                   最近成交日期 / 距今天数 / 占比
-          · 货品：编号 / 商品名 / 玉种 / 产地 / 克重 / 价格 / 成本 / 库存 / 置办时间 /
+          · 货品：编号 / 商品名 / 玉种 / 产状 / 产地 / 克重 / 价格 / 成本 / 库存 / 置办时间 /
                   图片 / 售出件数 / 销售额 / 利润 / 最近成交日期
         注意：没有 `name` 这类英文字段，测试断言请按上表中文键取值。
         """
@@ -180,6 +181,7 @@ class DetailPanel(QFrame):
         pid = str(row.get('编号', ''))
         name = clean_text(row.get('商品名'))
         jade = clean_text(row.get('玉种')).strip()
+        form = clean_text(row.get('产状')).strip()
         origin = clean_text(row.get('产地')).strip()
 
         meta = f'货品 {pid}' + (f' · {jade}' if jade else '')
@@ -201,7 +203,11 @@ class DetailPanel(QFrame):
                          f'{fmt_money(price)}'
                          f'<span style="color:{theme.FAINT}; font-weight:400"> · 全额</span>')
 
-        self._dl_row('玉种 / 产地', f"{jade or '—'} / {origin or '—'}")
+        # 玉种/产状/产地三个维度分开显示：产状是产出形态（山料/籽料…），玉种是什么玉，
+        # 产地是哪里出的——2026-09 用户纠正「你搞混了」后三者彻底分离
+        self._dl_row('玉种', jade or '—')
+        self._dl_row('产状', form or '—')
+        self._dl_row('产地', origin or '—')
         self._dl_row('克重', fmt_gram(row.get('克重')))
         self._dl_row('置办时间', disp(row.get('置办时间')))
 

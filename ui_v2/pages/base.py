@@ -77,6 +77,14 @@ class BasePage(QWidget):
         if self.app_window is not None:
             self.app_window.open_panel(title, fields, data, on_save)
 
+    def close_panel(self):
+        """关闭右侧编辑面板（点左侧列表换行时调用，防「编辑态残留」）。"""
+        if self.app_window is not None:
+            self.app_window.close_panel()
+
+    def panel_open(self):
+        return bool(self.app_window is not None and self.app_window.panel_open())
+
     def _connect_state(self, search=False, months=False):
         if search:
             self.state.searchChanged.connect(lambda *_a: self.refresh())

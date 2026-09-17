@@ -61,16 +61,18 @@ def _db_state(path):
 def _real_db_guard():
     """会话前后核对真实 customer.db 未被污染（行数/schema 版本/sha256）。
 
-    ver 允许 2 或 3：软删除改造后，应用/冒烟启动会把真实库 v2→v3（先备份后迁移），
-    守护只要求「会话内不被动」。
+    ver 允许 2/3/4：应用/冒烟启动会把真实库按当前 SCHEMA_VERSION 迁移（先备份），
+    守护只要求「会话内不被动」。行数不再硬编码（曾写死 14/22/22，用户日常录入
+    真实数据后必误报），改为会话前后快照对比。
     """
     before = {'sha': _sha16(REAL_DB), **_db_state(REAL_DB)}
-    assert before['ver'] in (2, 3), f'真实库版本异常: {before}'
+    assert before['ver'] in (2, 3, 4), f'真实库版本异常: {before}'
     yield before
     after = {'sha': _sha16(REAL_DB), **_db_state(REAL_DB)}
-    assert after['cust'] == 14 and after['prod'] == 22 and after['ord'] == 22, (
+    assert (after['cust'], after['prod'], after['ord']) == (
+        before['cust'], before['prod'], before['ord']), (
         f'真实库行数被污染: {before} -> {after}')
-    assert after['ver'] in (2, 3), f'真实库版本被改动: {after}'
+    assert after['ver'] == before['ver'], f'真实库版本被改动: {before} -> {after}'
     assert after['sha'] == before['sha'], f'真实库字节被改动: {before} -> {after}'
 
 

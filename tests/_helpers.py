@@ -39,8 +39,9 @@ def customer_disabled_flag(cid):
 
 
 def raw_products():
+    # 产状 追加在末尾：既有按 r[0..8] 取值的调用方不受影响
     return _rows(
-        "SELECT 消费商品编号, 商品名, 价格, 成本每件, 库存, 玉种, 产地, 克重, 图片 FROM 商品表")
+        "SELECT 消费商品编号, 商品名, 价格, 成本每件, 库存, 玉种, 产地, 克重, 图片, 产状 FROM 商品表")
 
 
 def raw_orders():
@@ -232,10 +233,11 @@ def customer_chip_counts(months=0):
 # --------------------------------------------------------------------------
 def compute_product_rows(keyword='', filter_key='all'):
     rows = []
-    for (pid, name, price, cost, stock, jade, origin, weight, img) in raw_products():
+    for (pid, name, price, cost, stock, jade, origin, weight, img, form) in raw_products():
         rows.append({
             '编号': str(pid), '商品名': _text(name), '玉种': _text(jade),
-            '产地': _text(origin), '克重': weight, '价格': price, '成本': cost,
+            '产状': _text(form), '产地': _text(origin), '克重': weight,
+            '价格': price, '成本': cost,
             '库存': int(stock or 0), '图片': _text(img),
         })
     if filter_key == 'stock':
@@ -248,7 +250,7 @@ def compute_product_rows(keyword='', filter_key='all'):
         rows = [r for r in rows if _text(r['产地']).strip() == '']
     if keyword:
         rows = [r for r in rows
-                if any(_contains(r[k], keyword) for k in ('编号', '商品名', '玉种', '产地'))]
+                if any(_contains(r[k], keyword) for k in ('编号', '商品名', '玉种', '产状', '产地'))]
     return rows
 
 

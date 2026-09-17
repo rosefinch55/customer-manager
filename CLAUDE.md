@@ -17,7 +17,7 @@
 | 无头渲染 | 必须 `QT_QPA_PLATFORM=offscreen QT_QPA_FONTDIR="C:\Windows\Fonts"`；不带字体目录时 `QFontDatabase.families()` 返回 **0**、截图全是方框（对照实验确认过，不是代码 bug） |
 | bash | `cat/head/tail/grep/ls` 不可用（shim 报错），文本处理用 node 或 Python |
 | 快捷方式 | **无法自动创建 .lnk**（win32com / PowerShell COM 都被安全策略拦），别尝试 |
-| pytest | 必须加 `--basetemp="E:/tmp/pytesttmp"`，否则沙箱拦它清理 C 盘临时垃圾目录 → 退出码 1（**测试其实全过**，看输出里的点数判断） |
+| pytest | `--basetemp` 必须落在 **E 盘且用带时间戳的唯一目录**（如 `E:/tmp/pytesttmp_20260915_194652`）。**别用固定路径**：固定目录一旦积压 >50 文件，pytest 启动时清理它会被沙箱「批量删除」守卫拦死 → 一批用例 setup 直接崩 / 退出码 1（**测试其实全过**，看输出点数判断）。`tests/run_all.py` 已自动生成唯一目录 |
 | node | `fs.renameSync` 跨盘（C:↔E:）会 EXDEV；跨盘用 `copyFileSync + unlinkSync` |
 | robocopy | `/MIR` 会把目标变成和源一样（全删）——**方向绝对要确认** |
 
@@ -32,7 +32,7 @@ python main.py --classic  # 经典版（旧界面）
 python main_classic.py    # 经典版（独立入口）
 
 # 测试
-$PY -m pytest tests -p no:cacheprovider -q --tb=short --basetemp="E:/tmp/pytesttmp"   # 78 用例
+$PY -m pytest tests -p no:cacheprovider -q --tb=short --basetemp="E:/tmp/pytesttmp_<每次唯一>"   # 78 用例；basetemp 必须唯一，见上表
 $PY smoke_test.py          # 经典版冒烟（13 项）
 QT_QPA_PLATFORM=offscreen QT_QPA_FONTDIR="C:\Windows\Fonts" $PY smoke_test_v2.py   # 新界面冒烟
 $PY -m tests.run_all       # 全量四阶段（pytest + 两套冒烟 + 图表渲染），约 6 分钟

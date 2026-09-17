@@ -39,7 +39,7 @@ _seed_if_missing()
 
 VALID_TABLES = {'客户表', '商品表', '消费表'}
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def backup_database(backup_dir=None, keep=10):
@@ -97,6 +97,14 @@ def ensure_schema():
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 _migrate_to_v3(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        if version < 4:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                _migrate_to_v4(conn)
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -191,6 +199,27 @@ def _migrate_to_v3(conn):
         conn.execute("ALTER TABLE 客户表 ADD COLUMN 已停用 INTEGER NOT NULL DEFAULT 0")
     conn.execute("UPDATE 客户表 SET 已停用 = 0 WHERE 已停用 IS NULL")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_客户表_停用 ON 客户表(已停用)")
+
+
+def _migrate_to_v4(conn):
+    """v4：商品表加「产状」列（山料/山流水/戈壁料/籽料），与玉种彻底分离。
+
+    WHY：v2 时代的关键词回填把产状词（山料/山流水/戈壁料/籽料）误写进了 玉种 列
+    （用户实测 22 件里有 8 件）——产状是「料子从哪来」（山料/籽料…），玉种是
+    「什么玉」（青玉/青白玉…），两者是不同维度。迁移时做两件数据修正：
+    1. 玉种里**精确等于**产状取值的，原样挪到 产状 并清空玉种（幂等：二次执行时
+       玉种已无这些值，UPDATE 零命中）；
+    2. 玉种里的字面量 'nan'（pandas 缺失值落库，000016 实测中招）清空为 NULL。
+    只 ADD COLUMN，不动其他列，老 exe 的显式列名 SELECT 不受影响。
+    """
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(商品表)").fetchall()]
+    if '产状' not in cols:
+        conn.execute("ALTER TABLE 商品表 ADD COLUMN 产状 TEXT")
+    conn.execute("""
+        UPDATE 商品表 SET 产状 = 玉种, 玉种 = NULL
+        WHERE 玉种 IN ('山料', '山流水', '戈壁料', '籽料')
+    """)
+    conn.execute("UPDATE 商品表 SET 玉种 = NULL WHERE 玉种 IN ('nan', 'NaN', 'None', 'null', '')")
 
 
 def get_connection():
@@ -321,14 +350,15 @@ def get_customer_order_count(customer_id):
 
 
 def add_product(code, name, price, cost, stock, purchase_date, note,
-                jade_type=None, origin=None, weight=None, images=None):
+                jade_type=None, origin=None, weight=None, images=None,
+                occurrence=None):
     conn = get_connection()
     try:
         conn.execute(
-            "INSERT INTO 商品表(消费商品编号, 商品名, 价格, 成本每件, 库存, 置办时间, 备注, 玉种, 产地, 克重, 图片) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO 商品表(消费商品编号, 商品名, 价格, 成本每件, 库存, 置办时间, 备注, 玉种, 产状, 产地, 克重, 图片) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (code, name or '', price, cost, stock, purchase_date, note or '',
-             jade_type, origin, weight, images)
+             jade_type, occurrence, origin, weight, images)
         )
         conn.commit()
     finally:
@@ -336,13 +366,14 @@ def add_product(code, name, price, cost, stock, purchase_date, note,
 
 
 def update_product(code, name, price, cost, stock, purchase_date, note,
-                   jade_type=None, origin=None, weight=None, images=None):
+                   jade_type=None, origin=None, weight=None, images=None,
+                   occurrence=None):
     conn = get_connection()
     try:
         conn.execute(
-            "UPDATE 商品表 SET 商品名=?, 价格=?, 成本每件=?, 库存=?, 置办时间=?, 备注=?, 玉种=?, 产地=?, 克重=?, 图片=?, 修改时间=datetime('now','localtime') WHERE 消费商品编号=?",
+            "UPDATE 商品表 SET 商品名=?, 价格=?, 成本每件=?, 库存=?, 置办时间=?, 备注=?, 玉种=?, 产状=?, 产地=?, 克重=?, 图片=?, 修改时间=datetime('now','localtime') WHERE 消费商品编号=?",
             (name or '', price, cost, stock, purchase_date, note or '',
-             jade_type, origin, weight, images, code)
+             jade_type, occurrence, origin, weight, images, code)
         )
         conn.commit()
     finally:
@@ -764,6 +795,7 @@ def get_product_stats():
             p.消费商品编号 AS 编号,
             p.商品名 AS 商品名,
             p.玉种 AS 玉种,
+            p.产状 AS 产状,
             p.产地 AS 产地,
             p.克重 AS 克重,
             p.价格 AS 价格,

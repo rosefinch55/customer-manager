@@ -24,7 +24,7 @@ JADE_UNLABELED_COLOR = '#b0aeaa'
 
 _EMPTY_CUSTOMER_COLS = ['客户ID', '昵称', '性别', '备注', '单数', '累计消费',
                         '最近成交日期', '距今天数', '占比']
-_EMPTY_PRODUCT_COLS = ['编号', '商品名', '玉种', '产地', '克重', '价格', '成本', '库存',
+_EMPTY_PRODUCT_COLS = ['编号', '商品名', '玉种', '产状', '产地', '克重', '价格', '成本', '库存',
                        '置办时间', '图片', '售出件数', '销售额', '利润', '最近成交日期']
 
 
@@ -395,7 +395,7 @@ def product_rows(ps_df, keyword='', filter_key='all'):
         df = df[df['玉种'].fillna('').astype(str).str.strip() == '']
     elif filter_key == 'noorigin':
         df = df[df['产地'].fillna('').astype(str).str.strip() == '']
-    df = df[_contains_any(df, ['编号', '商品名', '玉种', '产地'], keyword)]
+    df = df[_contains_any(df, ['编号', '商品名', '玉种', '产状', '产地'], keyword)]
     return df.reset_index(drop=True)
 
 

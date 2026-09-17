@@ -181,7 +181,7 @@ def test_migration_preserves_report_numbers(v1_db):
     disabled_n = con.execute("SELECT COUNT(*) FROM 客户表 WHERE 已停用 != 0").fetchone()[0]
     con.close()
 
-    assert ver == db.SCHEMA_VERSION == 3, ver
+    assert ver == db.SCHEMA_VERSION == 4, ver
     assert new_total == before_total, f'迁移前后总额不一致: {before_total} -> {new_total}'
     assert disabled_n == 0, f'迁移后 {disabled_n} 位客户被误标停用'
 
@@ -213,11 +213,11 @@ def test_migration_idempotent(v1_db):
     ver = con.execute('PRAGMA user_version').fetchone()[0]
     con.close()
     assert snap1 == snap2, '二次执行迁移改变了数据（非幂等）'
-    assert ver == 3
+    assert ver == 4
     assert '成交单价' in snap_cols['消费表'] and '成交成本' in snap_cols['消费表']
-    assert {'玉种', '产地', '克重', '图片'} <= set(snap_cols['商品表'])
+    assert {'玉种', '产地', '克重', '图片', '产状'} <= set(snap_cols['商品表'])
     assert '已停用' in snap_cols['客户表']
-    print('[OK] 迁移幂等：连跑三次数据不变；快照列、v2 商品列、v3 已停用列均就位')
+    print('[OK] 迁移幂等：连跑三次数据不变；快照列、v2 商品列、v3 已停用列、v4 产状列均就位')
 
 
 def test_migration_backfill_no_null_snapshot(v1_db):
@@ -278,7 +278,7 @@ def test_migration_backfill_keyword_rules(tmp_path):
         db.ensure_schema()
         con = sqlite3.connect(dest)
         rows = {r[0]: r for r in con.execute(
-            "SELECT 消费商品编号, 玉种, 产地, 克重 FROM 商品表 ORDER BY 消费商品编号")}
+            "SELECT 消费商品编号, 玉种, 产地, 克重, 产状 FROM 商品表 ORDER BY 消费商品编号")}
         orphan = con.execute(
             "SELECT 成交单价, 成交成本 FROM 消费表 WHERE 序号='000002'").fetchone()
         weights = [r[0] for r in con.execute("SELECT 克重 FROM 商品表")]
@@ -286,8 +286,10 @@ def test_migration_backfill_keyword_rules(tmp_path):
     finally:
         db.DB_PATH = old
 
-    assert rows['000001'][1] == '山料', ('商品名应优先于备注', rows['000001'])
-    assert rows['000002'][1] == '籽料', rows['000002']
+    # v4 起玉种与产状分离：v2 回填把「山料/籽料」写进玉种，v4 迁移把它挪到产状并清空玉种
+    assert rows['000001'][4] == '山料' and rows['000001'][1] is None, \
+        ('「山料」是产状，应落在产状列', rows['000001'])
+    assert rows['000002'][4] == '籽料' and rows['000002'][1] is None, rows['000002']
     assert rows['000003'][1] == '青黄口' and rows['000003'][2] == '若羌', rows['000003']
     assert rows['000004'][2] is None, ('和田玉是玉种名，不该当产地', rows['000004'])
     assert rows['000004'][1] is None, ('「和田碧玉」无玉种关键词应留空', rows['000004'])
@@ -295,14 +297,17 @@ def test_migration_backfill_keyword_rules(tmp_path):
     assert rows['000006'][1] == '青白玉', rows['000006']
     assert all(w is None for w in weights), ('克重无源数据应一律留空', weights)
     assert float(orphan[0]) == 0 and float(orphan[1]) == 0, orphan
-    print('[OK] 迁移回填规则：商品名优先于备注、和田不作产地、克重留空、孤儿流水回填 0 全部正确')
+    print('[OK] 迁移回填规则：商品名优先于备注、和田不作产地、产状/玉种分离、克重留空、孤儿流水回填 0 全部正确')
 
 
 def test_v2_to_v3_migration_real_copy(v2_db):
-    """真实 v2 库 → v3：报表三总额逐分不变（营业额 56223.50 / 成本 34422.50 / 毛利 21801.00）、
-    14 位客户迁移后全部 已停用=0、连跑三次幂等、逐客户 累计消费 一致。"""
+    """真实 v2 库 → v4（当前版）：迁移前后报表三总额**逐分不变**、客户数不变且全部
+    已停用=0、连跑三次幂等、逐客户 累计消费 一致。
+    （不硬编码绝对金额/行数：真实库是活数据，用户正常使用就会加行，绝对基准必漂移。）
+    """
     con = sqlite3.connect(v2_db)
     before = _report_totals(con)
+    cust_before = con.execute("SELECT COUNT(*) FROM 客户表").fetchone()[0]
     per_before = dict(con.execute(
         "SELECT o.id, COALESCE(SUM(o.消费商品个数 * COALESCE(o.成交单价, p.价格, 0)), 0) "
         "FROM 消费表 o LEFT JOIN 商品表 p ON o.消费商品编号 = p.消费商品编号 "
@@ -322,14 +327,15 @@ def test_v2_to_v3_migration_real_copy(v2_db):
     disabled_n = con.execute("SELECT COUNT(*) FROM 客户表 WHERE 已停用 != 0").fetchone()[0]
     con.close()
 
-    assert ver == db.SCHEMA_VERSION == 3, ver
+    assert ver == db.SCHEMA_VERSION == 4, ver
     assert after == before, f'迁移前后三总额不一致: {before} -> {after}'
-    assert tuple(round(v, 2) for v in after) == (56223.50, 34422.50, 21801.00), (
-        f'真实库基准金额漂移: {after}')
+    # 不再断言绝对金额/客户数：真实库是活数据，用户正常使用就会加行，
+    # 绝对基准（曾为 56223.50 / 14 客户）必漂移。保真由上面 after == before
+    # + 逐客户对比 + conftest 守护（会话内 sha256 不变）共同保证。
     assert per_before.keys() == per_after.keys()
     for cid in per_before:
         assert float(per_before[cid]) == float(per_after[cid]), cid
-    assert (cust_n, disabled_n) == (14, 0), (cust_n, disabled_n)
+    assert cust_n == cust_before and disabled_n == 0, (cust_before, cust_n, disabled_n)
 
     # 幂等：再连跑两次，数据零变化
     con = sqlite3.connect(v2_db)
@@ -378,6 +384,7 @@ def test_v1_db_old_logic_leaves_schema_untouched(tmp_path):
     dest = os.path.join(str(tmp_path), 'v1only.db')
     _build_v1_from_real(dest)
     con = sqlite3.connect(dest)
+    n_prod = con.execute("SELECT COUNT(*) FROM 商品表").fetchone()[0]  # 基线随真实库走
     con.execute('PRAGMA user_version=1')   # 假装已被老 exe 标成 v1
     con.commit()
     ver = con.execute('PRAGMA user_version').fetchone()[0]
@@ -389,5 +396,5 @@ def test_v1_db_old_logic_leaves_schema_untouched(tmp_path):
                        "FROM 商品表").fetchall()
     con.close()
     assert '玉种' not in cols and '图片' not in cols, cols
-    assert len(prod) == 22
+    assert len(prod) == n_prod, (len(prod), n_prod)
     print('[OK] 向后兼容：v1 库上老 exe 早退不新增列，显式列 SELECT 正常')

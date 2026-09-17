@@ -14,8 +14,9 @@ from PyQt6.QtCore import Qt
 
 import database as db
 from utils import show_error
-from widgets.side_panel import SidePanel
+from ui_v2.components.side_panel_v2 import SidePanelV2
 from ui_v2 import theme
+from ui_v2.icon_util import app_icon, app_icon_pixmap
 from ui_v2.state import AppState
 from ui_v2.pages.overview import OverviewPage
 from ui_v2.pages.customers import CustomerPage
@@ -36,7 +37,9 @@ class MainWindowV2(QMainWindow):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('mainWindowV2')
-        self.setWindowTitle('客户数据管理工具')
+        self.setWindowTitle('玉鉴 · 客户管理')
+        # 标题栏图标：不设则用系统默认图标，任务栏也会跟着变成 python 图标
+        self.setWindowIcon(app_icon())
         self.setMinimumSize(1080, 680)
         self._apply_window_size()
         self.setStyleSheet(theme.V2_STYLESHEET)
@@ -80,25 +83,29 @@ class MainWindowV2(QMainWindow):
         rl.addWidget(self.stack, 1)
         root.addWidget(right, 1)
 
-        self.side_panel = SidePanel('', self)
+        self.side_panel = SidePanelV2('', self)
         root.addWidget(self.side_panel)
 
         self.goto('overview')
 
     # ------------------------------------------------------------------
     def _apply_window_size(self):
-        """最小 1080×680；屏幕够大就用 1152×720（=1440×900 的 80%，用户实测反馈初始
-        窗口太大），否则取可用区域 92% 并居中，下限不低于最小尺寸。"""
+        """最小 1080×680；屏幕够大就用 1280×780（比原 1152×720 各加 128/60，给流水页
+        「成交时间」、货品页「编号」留出完整列宽），屏幕不够再按可用区域 92% 兜底，
+        下限不低于最小尺寸。"""
         screen = QApplication.primaryScreen()
         if screen is None:
-            self.resize(1152, 720)
+            self.resize(1280, 780)
             return
         avail = screen.availableGeometry()
-        if avail.width() >= 1152 and avail.height() >= 720:
-            w, h = 1152, 720
+        if avail.width() >= 1280 and avail.height() >= 780:
+            w, h = 1280, 780
         else:
             w = max(self.minimumWidth(), int(avail.width() * 0.92))
             h = max(self.minimumHeight(), int(avail.height() * 0.92))
+            # 小屏兜底也别小于原设计尺寸，避免列又被挤窄
+            w = min(max(w, 1152), avail.width())
+            h = min(max(h, 720), avail.height())
         self.resize(w, h)
         self.move(avail.center().x() - w // 2, avail.center().y() - h // 2)
 
@@ -115,11 +122,18 @@ class MainWindowV2(QMainWindow):
         bl = QHBoxLayout(brand)
         bl.setContentsMargins(10, 0, 10, 0)
         bl.setSpacing(10)
+        # 品牌图标：优先用 app_icon.ico 缩放渲染；资源缺失才退回绿色渐变方块
         mark = QLabel()
         mark.setFixedSize(30, 30)
-        mark.setStyleSheet(
-            'background: qlineargradient(x1:0, y1:0, x2:1, y2:1, '
-            'stop:0 #2f7a63, stop:0.5 #8bbcaa, stop:1 #4a9c7d); border-radius: 9px;')
+        pm = app_icon_pixmap(30)
+        if pm is not None and not pm.isNull():
+            mark.setPixmap(pm)
+            mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            mark.setStyleSheet('background: transparent;')
+        else:
+            mark.setStyleSheet(
+                'background: qlineargradient(x1:0, y1:0, x2:1, y2:1, '
+                'stop:0 #2f7a63, stop:0.5 #8bbcaa, stop:1 #4a9c7d); border-radius: 9px;')
         bl.addWidget(mark)
         txt = QWidget()
         tl = QVBoxLayout(txt)
@@ -127,7 +141,7 @@ class MainWindowV2(QMainWindow):
         tl.setSpacing(0)
         nm = QLabel('客户管理')
         nm.setObjectName('navBrandName')
-        sub = QLabel('JADE LEDGER')
+        sub = QLabel('玉鉴')
         sub.setObjectName('navBrandSub')
         tl.addWidget(nm)
         tl.addWidget(sub)
@@ -229,6 +243,8 @@ class MainWindowV2(QMainWindow):
 
     def _set_active(self, page_key):
         self._current_key = page_key
+        # 换页时关闭右侧编辑面板：否则新页面右边会挂着一张属于上一页的表单
+        self.close_panel()
         for key, btn in self._nav_buttons.items():
             btn.setProperty('class', 'navBtn_active' if key == page_key else 'navBtn')
             btn.style().unpolish(btn)
@@ -261,6 +277,14 @@ class MainWindowV2(QMainWindow):
 
     def open_panel(self, title, fields, data, on_save):
         self.side_panel.open_for(title, fields, data, on_save=on_save)
+
+    def close_panel(self):
+        """关闭右侧编辑面板。切页 / 点列表换行时调用，避免「编辑态残留」。"""
+        if self.side_panel.isVisible():
+            self.side_panel.close_panel()
+
+    def panel_open(self):
+        return self.side_panel.isVisible()
 
     def export_data(self):
         path = self.export_path_override

@@ -92,14 +92,26 @@ class CustomerPage(BasePage):
         #   编号 '000001' 42 + 24 = 66 · 单数 表头 24 + 24 = 48 · 累计消费 '¥12.34万' 58 + 24 = 82
         #   占比 迷你条 40 + 内边距 20 = 60 → 76 留裕量 · 最近成交 '244 天前' 51 + 24 = 78
         #   合计 350 → 昵称 156px（单元格 132px，实测最宽需求「客户F + 沉睡」= 97px）
+        #
+        # 2026-09 修「编号/最近成交被省略号截断」：实测贴边算的列宽（68 / 78）在 Qt 的
+        # 省略判定里差 1~2px 就会被 ElideRight 吃掉尾巴（截图上显示 '000...' / '245 天...'）。
+        # 同时昵称列不能压到 140（「客户F + 沉睡」实测需 97px 内容宽，140 列宽只剩
+        # 96px 可用 → 恰好截断），必须保 ≥ 142。
+        # 最终分配（合计 361 + 昵称 145 = 506，正好铺满且无横向滚动）：
+        #   编号 74（需 66，+8）· 单数 50（需 50）· 累计消费 76（需 76）
+        #   · 占比 76（MiniBar 含 10px 内边距，不可再缩）· 最近成交 85（需 75，+10）
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         for c in (0, 2, 3, 4, 5):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 68)
+        # 2026-09-16 加固「客户页编号不全」：74 对 '000001'（42+24=66）裕量仅 8px，
+        # 实机字体比无头环境宽一点就触发 ElideRight 吃掉尾巴。编号 74→84、
+        # 最近成交 85→82（需 75，仍留 7px）；空间来自详情面板最小宽 320→300，
+        # 昵称弹性列反而更宽（524-368=156），不回退历史「昵称硬切」缺陷。
+        self.table.setColumnWidth(0, 84)
         self.table.setColumnWidth(2, 50)
-        self.table.setColumnWidth(3, 82)
+        self.table.setColumnWidth(3, 76)
         self.table.setColumnWidth(4, 76)
-        self.table.setColumnWidth(5, 78)
+        self.table.setColumnWidth(5, 82)
         self.table.cellClicked.connect(self._on_cell_clicked)
         left.add(self.table, 1)
 
@@ -111,7 +123,8 @@ class CustomerPage(BasePage):
 
         duo.addWidget(left, 150)
 
-        self.detail = DetailPanel('customer')
+        # 最小宽 300（默认 320）：给左列表多让 20px；详情排版在 300 下已验证无挤压
+        self.detail = DetailPanel('customer', min_width=300)
         self.edit_btn = QPushButton('编辑')
         self.edit_btn.setProperty('class', 'btn_outline')
         self.edit_btn.clicked.connect(self.open_edit_form)
@@ -244,6 +257,8 @@ class CustomerPage(BasePage):
 
     def _on_cell_clicked(self, row, _col):
         if 0 <= row < len(self._row_ids):
+            # 点左侧列表换客户时，右侧若正开着编辑表单则自动收起（避免改错对象）
+            self.close_panel()
             self.select_customer(self._row_ids[row])
 
     # ------------------------------------------------------------------

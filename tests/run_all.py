@@ -47,6 +47,11 @@ def main(argv):
     # 用带时间戳的唯一目录名 → 目标不存在、无需删除 → 不触发守卫 → 干净跑完。
     # 本机环境硬事实，见 CLAUDE.md「测试」一节。
     basetemp = os.path.join('E:/tmp', 'pytesttmp_' + time.strftime('%Y%m%d_%H%M%S'))
+    # pytest 的临时根（含 garbage-N 清扫）也整体迁到 E 盘：2026-09-16 一次失败的
+    # pytest 会话在 C:\...\Temp\pytest-of-ASUS\garbage-* 积压了 ~1000 个文件，
+    # 之后每次 pytest 进程收尾都会尝试清理 → 撞沙箱守卫 → 后续冒烟被连带打断。
+    # 改根后 pytest 只在 E:/tmp 下活动，永远不碰 C 盘那个垃圾堆。
+    os.environ.setdefault('PYTEST_DEBUG_TEMPROOT', 'E:/tmp')
     results = []
     results.append(_run(
         'pytest 自建回归套件',

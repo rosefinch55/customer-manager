@@ -28,8 +28,12 @@ PRODUCT_FIELDS = [
     ('库存', 'int', '库存数量'),
     ('置办时间', 'date', '置办时间'),
     ('玉种', 'text', '玉种'),
+    # 产状与玉种是两回事：产状=料子的产出形态（山料/山流水/戈壁料/籽料），
+    # 玉种=什么玉（青玉/青白玉…）。用下拉限定四个合法值，'(未指定)' 存空串、落库转 NULL
+    ('产状', 'combo', [('(未指定)', ''), ('山料', '山料'),
+                       ('山流水', '山流水'), ('戈壁料', '戈壁料'), ('籽料', '籽料')]),
     ('产地', 'text', '产地'),
-    ('克重', 'float', '克重(g)'),
+    ('克重', 'float_opt', '克重(g)'),
     ('备注', 'textarea', '备注'),
 ]
 
@@ -73,26 +77,31 @@ class ProductPage(BasePage):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
-        self.table.setColumnCount(7)
+        self.table.setColumnCount(8)
         # 商品名放第一列且弹性拉伸（历史教训：它曾是 Stretch 但排在 6 个固定列后面，
         # 在 1152 宽窗口下被挤到 ~30px，名字等于看不见）。编号退居第二列压到 56px。
-        self.table.setHorizontalHeaderLabels(['商品名', '编号', '玉种', '产地', '克重', '售价', '状态'])
+        self.table.setHorizontalHeaderLabels(
+            ['商品名', '编号', '玉种', '产状', '产地', '克重', '售价', '状态'])
         self.table.verticalHeader().setDefaultSectionSize(40)
         hdr = self.table.horizontalHeader()
-        # 玉种/产地按**内容自适应**（固定像素会把「金丝玉」挤成「金丝…」）；
+        # 玉种/产状/产地按**内容自适应**（固定像素会把「金丝玉」挤成「金丝…」）；
         # 编号/克重/售价/状态按 13px 微软雅黑实测「表头 vs 内容最宽」+ 单元格 padding 24
-        # 定死：编号 '000001' 42+24=66 · 克重 表头 26+24=50→56 · 售价 '¥9,999' 40+24=64→68
-        # · 状态 '在库 15' 44+24=68→74。剩下的全给商品名（实测 129px；11 字超长名
-        # 「和田玉白玉修型磨光籽料」需 167px，只能省略号 + 悬停 tooltip，全名在详情面板）。
+        # 定死：编号 '000001' 42+24=66→78 · 克重 表头 26+24=50→66 · 售价 '¥9,999' 40+24=64→72
+        # · 状态 '在库 15' 44+24=68→76。剩下的全给商品名（基准窗口 1280 下实测 ~180px）。
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)  # 玉种
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)  # 产地
-        for c in (1, 4, 5, 6):
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)  # 产状
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)  # 产地
+        for c in (1, 5, 6, 7):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(1, 66)
-        self.table.setColumnWidth(4, 56)
-        self.table.setColumnWidth(5, 68)
-        self.table.setColumnWidth(6, 74)
+        # 编号 66 → 78：13px 下 '000001' 约 46px + 左右 padding 24 = 70，原 66 会把末位
+        # 数字挤掉一半（用户反馈「货品编号展示不全」）；给到 78 留 8px 裕量。
+        # 克重列 56 → 66：表格内已去掉 ' g' 后缀（表头已写「克重」），66 可容纳
+        # 「128.50」（约 42px + 24 padding），比原 56 更从容。
+        self.table.setColumnWidth(1, 78)
+        self.table.setColumnWidth(5, 66)
+        self.table.setColumnWidth(6, 72)
+        self.table.setColumnWidth(7, 76)
         self.table.cellClicked.connect(self._on_cell_clicked)
         left.add(self.table, 1)
 
@@ -102,10 +111,11 @@ class ProductPage(BasePage):
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left.add(self.empty)
 
-        # 表格列多（7 列），左卡要比重一点的份额才装得下商品名；详情面板最小宽 320 有兜底
-        duo.addWidget(left, 175)
+        # 表格列多（8 列），左卡要比重一点的份额才装得下商品名；详情面板最小宽 288 兜底。
+        # 编号等固定列加宽后同步给左卡补份额，商品名列在基准窗口下保持 ≥110px。
+        duo.addWidget(left, 200)
 
-        self.detail = DetailPanel('product')
+        self.detail = DetailPanel('product', min_width=288)
         self.img_btn = QPushButton('图片')
         self.img_btn.setProperty('class', 'btn_outline')
         self.img_btn.clicked.connect(self.open_images)
@@ -161,17 +171,19 @@ class ProductPage(BasePage):
             self.table.setItem(i, 1, id_item)
 
             jade = clean_text(r['玉种']).strip()
+            form = clean_text(r['产状']).strip()
             origin = clean_text(r['产地']).strip()
             self.table.setItem(i, 2, QTableWidgetItem(jade if jade else '—'))
-            self.table.setItem(i, 3, QTableWidgetItem(origin if origin else '—'))
+            self.table.setItem(i, 3, QTableWidgetItem(form if form else '—'))
+            self.table.setItem(i, 4, QTableWidgetItem(origin if origin else '—'))
 
-            gram_item = QTableWidgetItem(fmt_gram(r['克重']))
+            gram_item = QTableWidgetItem(fmt_gram(r['克重']).replace(' g', ''))
             gram_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(i, 4, gram_item)
+            self.table.setItem(i, 5, gram_item)
 
             price_item = QTableWidgetItem(fmt_money(r['价格']))
             price_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(i, 5, price_item)
+            self.table.setItem(i, 6, price_item)
 
             stock = r['库存']
             try:
@@ -187,7 +199,7 @@ class ProductPage(BasePage):
                 sl.addWidget(TagLabel('已售', 'sold'))
             sl.addStretch()
             status_w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            self.table.setCellWidget(i, 6, status_w)
+            self.table.setCellWidget(i, 7, status_w)
 
     def _highlight_selected(self):
         if self.state.selected_product_id in self._row_ids:
@@ -197,6 +209,8 @@ class ProductPage(BasePage):
 
     def _on_cell_clicked(self, row, _col):
         if 0 <= row < len(self._row_ids):
+            # 点左侧列表换货品时，右侧若正开着编辑表单则自动收起（避免改错对象）
+            self.close_panel()
             self.select_product(self._row_ids[row])
 
     # ------------------------------------------------------------------
@@ -280,15 +294,29 @@ class ProductPage(BasePage):
         if not d:
             self.notify('提示', '请先选择一件货品')
             return
+
+        def _num(key):
+            """数值列可能是 NaN（pandas 空值）—— NaN or 0 仍是 NaN，须显式判掉。"""
+            v = d.get(key, 0)
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                return 0.0
+            return 0.0 if f != f else f
+
+        weight = _num('克重')
         data = {
             '商品名': d.get('商品名', ''),
-            '价格': float(d.get('价格', 0) or 0),
-            '成本每件': float(d.get('成本', 0) or 0),
-            '库存': int(d.get('库存', 0) or 0),
+            '价格': _num('价格'),
+            '成本每件': _num('成本'),
+            '库存': int(_num('库存')),
             '置办时间': d.get('置办时间') or None,
             '玉种': d.get('玉种', '') or '',
+            # 产状来自 combo，data_api 出口已把 NaN 清成 ''，'('未指定')' 对应空串
+            '产状': d.get('产状', '') or '',
             '产地': d.get('产地', '') or '',
-            '克重': float(d.get('克重', 0) or 0),
+            # 0 视为「没填」：表单里显示为未勾选状态，避免把 0 当成真实克重
+            '克重': weight if weight > 0 else None,
             '备注': '',
         }
         self.open_panel('编辑货品', PRODUCT_FIELDS, data,
@@ -304,7 +332,8 @@ class ProductPage(BasePage):
             db.add_product(
                 new_id, name, vals['价格'], vals['成本每件'], vals['库存'],
                 vals['置办时间'] or None, vals['备注'] or None,
-                jade_type=vals['玉种'] or None, origin=vals['产地'] or None,
+                jade_type=vals['玉种'] or None, occurrence=vals.get('产状') or None,
+                origin=vals['产地'] or None,
                 weight=vals['克重'] or None)
             self.refresh()
             self.notify('成功', f'货品已添加，编号: {new_id}')
@@ -323,7 +352,8 @@ class ProductPage(BasePage):
             db.update_product(
                 pid, name, vals['价格'], vals['成本每件'], vals['库存'],
                 vals['置办时间'] or None, vals['备注'] or None,
-                jade_type=vals['玉种'] or None, origin=vals['产地'] or None,
+                jade_type=vals['玉种'] or None, occurrence=vals.get('产状') or None,
+                origin=vals['产地'] or None,
                 weight=vals['克重'] or None,
                 images=','.join(images) if images else None)
             self.refresh()
