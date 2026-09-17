@@ -30,6 +30,9 @@ scripts/temp/shots/
 # 货品图片（体积大，不入 git；数据库里只存文件名）
 data/images/
 
+# 临时脚本（一次性用完即删，曾因 git add -A 误入库）
+scripts/temp/
+
 # IDE / 工具
 .claude/
 .vscode/

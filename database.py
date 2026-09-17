@@ -49,7 +49,8 @@ def backup_database(backup_dir=None, keep=10):
     if backup_dir is None:
         backup_dir = os.path.join(get_base_dir(), 'backups')
     os.makedirs(backup_dir, exist_ok=True)
-    # WAL 模式下先 checkpoint，把 -wal 里的数据合并进主库再复制，备份才完整
+    # 备份前先 checkpoint：若库里还留着历史 -wal（旧版 WAL 模式的遗留），
+    # 先把它合并进主库再复制，备份才是完整的
     conn = get_connection()
     try:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -226,7 +227,11 @@ def get_connection():
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    # 日志模式用 DELETE 而不是 WAL：单人单机、库只有几十 KB，用不上 WAL 的并发读写能力，
+    # 但 WAL 每次关连接都要创建再删除 -wal / -shm 两个文件，开了实时防护的机器上每个文件
+    # 都要被扫一遍（实测单次 close 从 2ms 涨到 113ms），启动 35 次连接就白等 4 秒。
+    # DELETE 模式下纯查询不产生日志文件，只有写操作才短暂生成 -journal。
+    conn.execute("PRAGMA journal_mode = DELETE")
     return conn
 
 
