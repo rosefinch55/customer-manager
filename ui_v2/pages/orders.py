@@ -63,22 +63,27 @@ class OrderPage(BasePage):
         self.table.setHorizontalHeaderLabels(['序号', '客户', '货品', '数量', '小计', '成交时间'])
         self.table.verticalHeader().setDefaultSectionSize(40)
         hdr = self.table.horizontalHeader()
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        # 客户列改成固定 92：ResizeToContents 只按 delegate 的文本宽算（左右各留 ~6px），
-        # 不认 QSS 里 QTableWidget::item 的 12px 左右 padding，实测给到 77px 而
-        # 「邻居家的猫」需要 65+24=89px → 长名字被吃掉一截。
+        # 货品列：原 Stretch 让 1280 基准下变成 552px、内容最长 167px，
+        # 名称左对齐后右侧**385px 全空**（用户反馈「列宽依然不合适」）。
+        # 改 Fixed 280px：最长「和田玉白玉修型磨光籽料」需 167+24=191，280 给 89px 裕量，
+        # 表格右沿留 ~186px 空白卡内边距，比中间死区舒服得多。
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(2, 280)
+        # 客户列 108→150：「客户E」需 102+24=126（108 已卡边），加长名字更宽松
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(1, 108)
-        # 成交时间由 ResizeToContents 改固定宽：该模式只按 delegate 文本宽算（不含 QSS
-        # 的 12px 左右 padding），'2026-09-15' 需 74px 却只给 ~62px → 末尾被吃掉
-        # （用户反馈「成交时间展示不全」）。固定 110 给足 74 + 24 padding = 98 还有余量。
+        self.table.setColumnWidth(1, 150)
+        # 成交时间 110→130：'2026-09-15' 需 66+24=90，130 给 40px 裕量避免被切
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(5, 110)
-        # 序号也留裕量：贴边 72 时 '000022' 实测会被 ElideRight 吃掉尾数（同客户页编号列问题）
+        self.table.setColumnWidth(5, 130)
+        # 序号 78→90：'000022' 需 42+24=66，90 给 24px 裕量
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 78)
-        for c in (3, 4):
-            hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setColumnWidth(0, 90)
+        # 数量/小计 改 Fixed 避免 ResizeToContents 漏算 padding 截断
+        # '156' 需 31+24=55 → 给 58；'¥1,200' 需 38+24=62 → 给 74
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(3, 58)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(4, 74)
         self.table.cellClicked.connect(self._on_cell_clicked)
         card.add(self.table, 1)
 

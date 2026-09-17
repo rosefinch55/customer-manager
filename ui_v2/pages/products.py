@@ -78,7 +78,6 @@ class ProductPage(BasePage):
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
         self.table.setColumnCount(7)
-        # 商品名放第一列且弹性拉伸（历史教训：它曾排在多个固定列之后，被挤到 ~30px 等于看不见）。
         # 列数定 7：加产状列后再留产地会变 8 列，实测小窗口下商品名只剩 48px，
         # 故按既定方案「产地移出表格」——产地在编辑表单与右侧详情面板里照常可看可填。
         self.table.setHorizontalHeaderLabels(
@@ -89,7 +88,12 @@ class ProductPage(BasePage):
         # 编号/克重/售价/状态按 13px 微软雅黑实测「表头 vs 内容最宽」+ 单元格 padding 24 定死：
         # 编号 '000001' 30+24=54→72（留 18px 裕量，用户曾反馈编号被截）· 克重 表头 26+24=50→62
         # · 售价 40+24=64→70 · 状态 '在库 15' 44+24=68→74。其余宽度全给商品名。
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        # 商品名放第一列：Stretch 会让 1280 基准下变成 203px、内容最长 167px，
+        # 名称左对齐后右侧一大片空白（用户反馈「列宽依然不合适」）。
+        # 改 Fixed 200px：实测最长商品名「和田玉白玉修型磨光籽料」需 167+24=191，200 给 9px 裕量，
+        # 多余的 3px 落在表格右沿、几乎不可见，视觉上比「中间一大坨空白」舒服得多。
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(0, 200)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)  # 玉种
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)  # 产状
         for c in (1, 4, 5, 6):
