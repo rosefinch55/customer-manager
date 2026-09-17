@@ -15,6 +15,7 @@ from ui_v2.pages.base import BasePage
 from ui_v2.components.card import Card
 from ui_v2.components.chip_bar import ChipBar
 from ui_v2.components.detail_panel import DetailPanel
+from ui_v2.columns import fit_width, fill_viewport, widget_width
 from ui_v2.components.section import (
     fmt_money, MiniBar, TagLabel, repolish, clean_text, ElidedLabel,
 )
@@ -88,30 +89,13 @@ class CustomerPage(BasePage):
         # 昵称是唯一弹性列，其余固定。固定列合计必须给昵称留够位置：原先
         # 80+56+92+120+88=436 在 506px 可视宽里只给昵称剩 70px（单元格实宽 46px），
         # 14 行里 13 行名字被**硬切**（「Alicia」→「Sh」）。
-        # 现在按 13px 微软雅黑实测（单元格左右 padding 各 12px，可用文本宽 = 列宽 - 24）：
-        #   编号 '000001' 42 + 24 = 66 · 单数 表头 24 + 24 = 48 · 累计消费 '¥12.34万' 58 + 24 = 82
-        #   占比 迷你条 40 + 内边距 20 = 60 → 76 留裕量 · 最近成交 '244 天前' 51 + 24 = 78
-        #   合计 350 → 昵称 156px（单元格 132px，实测最宽需求「客户F + 沉睡」= 97px）
-        #
-        # 2026-09 修「编号/最近成交被省略号截断」：实测贴边算的列宽（68 / 78）在 Qt 的
-        # 省略判定里差 1~2px 就会被 ElideRight 吃掉尾巴（截图上显示 '000...' / '245 天...'）。
-        # 同时昵称列不能压到 140（「客户F + 沉睡」实测需 97px 内容宽，140 列宽只剩
-        # 96px 可用 → 恰好截断），必须保 ≥ 142。
-        # 最终分配（合计 361 + 昵称 145 = 506，正好铺满且无横向滚动）：
-        #   编号 74（需 66，+8）· 单数 50（需 50）· 累计消费 76（需 76）
-        #   · 占比 76（MiniBar 含 10px 内边距，不可再缩）· 最近成交 85（需 75，+10）
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for c in (0, 2, 3, 4, 5):
+        # 列宽一律运行时量（_fill_table 末尾调 _fit_columns），这里只定模式 + 兜底宽度。
+        # 昵称列（c1）原为 Stretch：余量被它独占，其它列挤在左侧，而长昵称在窄窗口下
+        # 仍被 ElidedLabel 截断（'Sher...'）。统一改 Fixed，由量测决定、余量按比例铺满。
+        for c in range(6):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
-        # 2026-09-16 加固「客户页编号不全」：74 对 '000001'（42+24=66）裕量仅 8px，
-        # 实机字体比无头环境宽一点就触发 ElideRight 吃掉尾巴。编号 74→84、
-        # 最近成交 85→82（需 75，仍留 7px）；空间来自详情面板最小宽 320→300，
-        # 昵称弹性列反而更宽（524-368=156），不回退历史「昵称硬切」缺陷。
-        self.table.setColumnWidth(0, 84)
-        self.table.setColumnWidth(2, 50)
-        self.table.setColumnWidth(3, 76)
-        self.table.setColumnWidth(4, 76)
-        self.table.setColumnWidth(5, 82)
+        for c, w in ((0, 84), (1, 180), (2, 56), (3, 88), (4, 84), (5, 92)):
+            self.table.setColumnWidth(c, w)
         self.table.cellClicked.connect(self._on_cell_clicked)
         left.add(self.table, 1)
 
@@ -192,6 +176,7 @@ class CustomerPage(BasePage):
         self._highlight_selected()
 
     def _fill_table(self, rows):
+        self._refit_rounds = 0
         self.table.setRowCount(0)
         self.table.setRowCount(len(rows))
         self._row_ids = []
@@ -248,6 +233,70 @@ class CustomerPage(BasePage):
             days_item.setForeground(Qt.GlobalColor.gray)
             days_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.table.setItem(i, 5, days_item)
+        self._fit_columns()
+
+    def _fit_columns(self):
+        """按当前字体 + 当前数据重算列宽，再把余量铺满可视宽。
+
+        教训：这里原本是手调死的 84/50/76/76/82，全部按「左右 padding 24px」推的。
+        现在宽度判据见 ``ui_v2.columns``：扣除量从 QSS 解析、宽度用 elidedText 闭环
+        回验；昵称列（c1）是 cellWidget，走 ``widget_width`` 量控件自身 sizeHint。
+        """
+        try:
+            self.table.ensurePolished()
+        except RuntimeError:
+            return
+        rows = self._rows
+        t = self.table
+        if rows is None or rows.empty:
+            ids, names, cnts, amts, days = ['000000'], ['昵称'], ['0'], ['¥0'], ['—']
+        else:
+            ids = [str(v) for v in rows['客户ID']]
+            names = [clean_text(v) for v in rows['昵称']]
+            cnts = [str(int(v or 0)) for v in rows['单数']]
+            amts = [fmt_money(float(v)) if v else '—' for v in rows['累计消费']]
+            days = []
+            for v in rows['距今天数']:
+                days.append('—' if v is None or (isinstance(v, float) and v != v)
+                            else f'{int(v)} 天前')
+        pref, mins = {}, {}
+        for c, hdr, samples, cap in (
+            (0, '编号', ids, 200),
+            (2, '单数', cnts, 140),
+            (3, '累计消费', amts, 200),
+            (5, '最近成交', days, 180),
+        ):
+            pref[c] = fit_width(t, hdr, samples, extra=2, cap=cap)
+            mins[c] = fit_width(t, hdr, samples, extra=0, cap=cap)
+
+        # 昵称列是 cellWidget（ElidedLabel + 行内标签），不走 delegate：
+        # 直接量控件 sizeHint —— ElidedLabel 的 sizeHint 就是完整文本宽，
+        # 所以这样量出来的宽能保证名字不被省略。
+        ws = widget_width(t, 1, extra=8, minimum=120, cap=460)
+        pref[1] = ws if ws else 160
+        mins[1] = max(120, pref[1] - 8) if ws else 120
+
+        pref[4] = 84      # 占比列：MiniBar + 百分比（含 10px 内边距），固定给 84
+        mins[4] = 84
+
+        fill_viewport(t, pref,
+                      weights={1: 3, 0: 1, 3: 1, 5: 1, 2: 1, 4: 1},
+                      shrink_order=[1, 0, 3, 5], min_widths=mins, floor=80)
+        for c, w in pref.items():
+            t.setColumnWidth(c, int(w))
+        # cellWidget 的 sizeHint 要等 Qt polish + 布局一次后才准，补一轮延迟重算
+        if getattr(self, '_refit_rounds', 0) < 1:
+            self._refit_rounds = getattr(self, '_refit_rounds', 0) + 1
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(0, self._fit_columns)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        try:
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(0, self._fit_columns)
+        except RuntimeError:
+            pass
 
     def _highlight_selected(self):
         if self.state.selected_customer_id in self._row_ids:

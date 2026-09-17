@@ -3,6 +3,17 @@
 ## 待修复
 
 ## 已修复
+
+- [x] bug-012: 三张表列宽「省略号截断 + 右侧留白」反复修不好 | 文件: ui_v2/columns.py, ui_v2/components/section.py, ui_v2/pages/{customers,products,orders}.py | 严重程度: 中
+  - 现象：客户/货品/流水三表出现「¥2,0…」「2026-09…」、客户名「Sher…」，且流水表右侧空 300+px
+  - **根因一（真凶，cellWidget 列）**：`ElidedLabel.sizeHint()` 返回 `horizontalAdvance()` —— 取整后的**整数**，而真实文本宽常是小数（如 40.4）。标签正好按 40 布局时，`elidedText(文本, 40)` 拿 40 去比 40.4 → 判定放不下 → 出省略号。**与列宽无关，列再宽也照样截断**，这正是"加宽列一直无效"的原因
+    - 修：`sizeHint()` 补 2px 取整余量（实测 `elidedText(s, adv)` 截断、`elidedText(s, adv+2)` 才回原文）；`TagLabel` 同样补 2px
+  - **根因二（文本列扣除量靠猜）**：先硬编码 24px、后猜 30px；改 `QStyle.SE_ItemViewItemText` 实测在 QStyleSheetStyle 下量出的矩形等于整格宽 → 单侧扣除**恒为 0**，反而更乐观（假阴性）
+    - 修：`cell_pad_x()` 直接从 `theme.V2_STYLESHEET` 解析 `QTableWidget::item` 的 padding（12px/侧），`_reserve() = 2×12 + SAFETY(6) = 30`
+  - **根因三（留白 + 横向滚动条）**：三页残留的手写 `minimum` 比真实需要还宽，把表挤到溢出（客户表 566 > 552）
+    - 修：`minimum` 全改 0，下限交给"表头文字 + padding"；余量由 `fill_viewport` 按权重铺满；收缩受 `min_widths` 约束，**绝不压到会截断的宽度**
+  - **cellWidget 列宽**：新增 `widget_width()` —— 量控件 `sizeHint` 最大值 + 实测 chrome（= 2×padding = 24）+ 8；并补一轮延迟重算，因为标签的 QSS 字体未 polish 时 `sizeHint` 偏小（实测货品「在库 1」标签因此被裁）
+  - 验证：进程内探针 `E:\tmp\probe_live.py` 实测三表 **0 截断 / 0 压缩 / 无横向滚动条**，`sum(colWidth)` = 551/552、617/619、968/970（恰好铺满）
 - [x] feat-v2: 新界面（ui_v2）落地 + 经典版原样保留 | 文件: main.py, main_classic.py, ui_v2/*, database.py(追加), widgets/charts.py(追加), widgets/image_dialog.py(加 style 参数), pages/products.py
   - 形态：`main.py` 默认新界面，`python main.py --classic` 或 `python main_classic.py` 走经典版（**不改任何旧文件的行**，纯追加）
   - 数据层：`database.py` **只追加** `get_orders_detail/get_customer_stats/get_product_stats`，口径与 `get_profit_view` 逐字对齐；schema **不升版**（仍 v2，老 exe 读同库可起）

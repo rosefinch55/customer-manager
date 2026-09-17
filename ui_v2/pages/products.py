@@ -15,6 +15,7 @@ import image_store
 from utils import show_error
 from ui_v2 import theme
 from ui_v2 import data_api
+from ui_v2.columns import fit_width, fill_viewport, widget_width
 from ui_v2.pages.base import BasePage
 from ui_v2.components.card import Card
 from ui_v2.components.chip_bar import ChipBar
@@ -84,24 +85,16 @@ class ProductPage(BasePage):
             ['商品名', '编号', '玉种', '产状', '克重', '售价', '状态'])
         self.table.verticalHeader().setDefaultSectionSize(40)
         hdr = self.table.horizontalHeader()
-        # 玉种/产状按**内容自适应**（固定像素会把「金丝玉」挤成「金丝…」）；
-        # 编号/克重/售价/状态按 13px 微软雅黑实测「表头 vs 内容最宽」+ 单元格 padding 24 定死：
-        # 编号 '000001' 30+24=54→72（留 18px 裕量，用户曾反馈编号被截）· 克重 表头 26+24=50→62
-        # · 售价 40+24=64→70 · 状态 '在库 15' 44+24=68→74。其余宽度全给商品名。
-        # 商品名放第一列：Stretch 会让 1280 基准下变成 203px、内容最长 167px，
-        # 名称左对齐后右侧一大片空白（用户反馈「列宽依然不合适」）。
-        # 改 Fixed 200px：实测最长商品名「和田玉白玉修型磨光籽料」需 167+24=191，200 给 9px 裕量，
-        # 多余的 3px 落在表格右沿、几乎不可见，视觉上比「中间一大坨空白」舒服得多。
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 200)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)  # 玉种
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)  # 产状
-        for c in (1, 4, 5, 6):
+        # 列宽一律**运行时量**（_fill_table 末尾调 _fit_columns）：硬编码像素在
+        # 用户的 DPI/字体回退下会偏小 →「0000…」被省略号吃掉，开发机永远复现不了。
+        # 这里只定**模式**与兜底宽度，实际宽度由 _fit_columns 量测后铺满可视宽。
+        #
+        # 玉种/产状原为 ResizeToContents：该模式会**忽略 setColumnWidth**，也不参与
+        # 「余量铺满」的宽度分配，导致合计宽算不准 → 表格右侧留白。改 Fixed 统一管理。
+        for c in range(7):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(1, 72)
-        self.table.setColumnWidth(4, 62)
-        self.table.setColumnWidth(5, 70)
-        self.table.setColumnWidth(6, 74)
+        for c, w in ((0, 200), (1, 72), (2, 76), (3, 76), (4, 62), (5, 70), (6, 84)):
+            self.table.setColumnWidth(c, w)
         self.table.cellClicked.connect(self._on_cell_clicked)
         left.add(self.table, 1)
 
@@ -155,6 +148,7 @@ class ProductPage(BasePage):
         self._highlight_selected()
 
     def _fill_table(self, rows):
+        self._refit_rounds = 0
         self.table.setRowCount(0)
         self.table.setRowCount(len(rows))
         self._row_ids = []
@@ -198,6 +192,80 @@ class ProductPage(BasePage):
             sl.addStretch()
             status_w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             self.table.setCellWidget(i, 6, status_w)
+        self._fit_columns()
+
+    def _fit_columns(self):
+        """按**当前字体 + 当前数据**重算列宽，再把余量铺满可视宽。
+
+        宽度判据见 ``ui_v2.columns``：单元格扣除量由 QStyle 实测（不是猜的 24px），
+        再用 elidedText 闭环回验 —— 这样「判据说够」就等于「渲染真的不省略」。
+        各列合计不足可视宽时按权重分摊余量，避免右侧留白。
+        """
+        try:
+            self.table.ensurePolished()
+        except RuntimeError:
+            return
+        t = self.table
+        rows = self._rows
+        names = [clean_text(r['商品名']) for _, r in rows.iterrows()] or ['商品名']
+        jades = [clean_text(r['玉种']).strip() or '—' for _, r in rows.iterrows()] or ['玉种']
+        forms = [clean_text(r['产状']).strip() or '—' for _, r in rows.iterrows()] or ['产状']
+        grams = [fmt_gram(r['克重']).replace(' g', '') for _, r in rows.iterrows()]
+        prices = [fmt_money(r['价格']) for _, r in rows.iterrows()]
+        status = []
+        for _, r in rows.iterrows():
+            try:
+                n = int(r['库存']) if r['库存'] is not None and r['库存'] == r['库存'] else 0
+            except (TypeError, ValueError):
+                n = 0
+            status.append(f'在库 {n}' if n > 0 else '已售')
+
+        # 纯文本列：pref = 期望宽（留 4px 余量），mins = 不截断的最小宽（不留余量）。
+        # minimum=0：下限交给"表头文字 + 真实 padding"（fit_width 里的 need 已含表头），
+        # 不再人为抬下限 —— 抬出来的宽会挤掉别的列，反而把表撑出横向滚动条。
+        pref, mins = {}, {}
+        for c, hdr, samples, cap in (
+            (0, '商品名', names, 340),
+            (1, '编号', self._row_ids or ['000000'], 160),
+            (2, '玉种', jades, 140),
+            (3, '产状', forms, 140),
+            (4, '克重', grams, 140),
+            (5, '售价', prices, 180),
+        ):
+            pref[c] = fit_width(t, hdr, samples, extra=2, cap=cap)
+            mins[c] = fit_width(t, hdr, samples, extra=0, cap=cap)
+
+        # 状态列放的是 TagLabel（cellWidget）：不走 delegate，直接量控件自身 sizeHint。
+        ws = widget_width(t, 6, extra=8, minimum=64, cap=200)
+        if ws is None:
+            ws = fit_width(t, '状态', status, extra=2, cap=160)
+            mins[6] = fit_width(t, '状态', status, extra=0, cap=160)
+        else:
+            mins[6] = max(64, ws - 8)
+        pref[6] = ws
+
+        # 商品名（主文本列）权重高一些，但余量仍然分摊给每一列，避免单列内部空一片。
+        # 收缩只压到 mins（不截断线）为止；压不下就出横向滚动条，绝不截断数据。
+        fill_viewport(t, pref,
+                      weights={0: 4, 2: 1, 3: 1, 6: 1, 1: 1, 4: 1, 5: 1},
+                      shrink_order=[0, 6, 5, 1, 2, 3], min_widths=mins, floor=70)
+        for c, w in pref.items():
+            t.setColumnWidth(c, int(w))
+        # cellWidget 的 sizeHint 要等 Qt polish + 布局一次后才准（标签的 QSS 字体
+        # 没 polish 就量不到），所以补一次延迟重算；只补一轮，避免自触发死循环。
+        if getattr(self, '_refit_rounds', 0) < 1:
+            self._refit_rounds = getattr(self, '_refit_rounds', 0) + 1
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(0, self._fit_columns)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # 窗口尺寸变化后可视宽变了：异步重算一次，超宽时收缩商品名列避免横向滚动
+        try:
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(0, self._fit_columns)
+        except RuntimeError:
+            pass
 
     def _highlight_selected(self):
         if self.state.selected_product_id in self._row_ids:

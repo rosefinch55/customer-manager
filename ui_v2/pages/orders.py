@@ -12,6 +12,7 @@ import database as db
 from utils import show_error
 from ui_v2 import theme
 from ui_v2 import data_api
+from ui_v2.columns import fit_width, fill_viewport, widget_width
 from ui_v2.pages.base import BasePage
 from ui_v2.components.card import Card
 from ui_v2.components.chip_bar import ChipBar
@@ -63,27 +64,15 @@ class OrderPage(BasePage):
         self.table.setHorizontalHeaderLabels(['序号', '客户', '货品', '数量', '小计', '成交时间'])
         self.table.verticalHeader().setDefaultSectionSize(40)
         hdr = self.table.horizontalHeader()
-        # 货品列：原 Stretch 让 1280 基准下变成 552px、内容最长 167px，
-        # 名称左对齐后右侧**385px 全空**（用户反馈「列宽依然不合适」）。
-        # 改 Fixed 280px：最长「和田玉白玉修型磨光籽料」需 167+24=191，280 给 89px 裕量，
-        # 表格右沿留 ~186px 空白卡内边距，比中间死区舒服得多。
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(2, 280)
-        # 客户列 108→150：「客户E」需 102+24=126（108 已卡边），加长名字更宽松
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(1, 150)
-        # 成交时间 110→130：'2026-09-15' 需 66+24=90，130 给 40px 裕量避免被切
-        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(5, 130)
-        # 序号 78→90：'000022' 需 42+24=66，90 给 24px 裕量
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 90)
-        # 数量/小计 改 Fixed 避免 ResizeToContents 漏算 padding 截断
-        # '156' 需 31+24=55 → 给 58；'¥1,200' 需 38+24=62 → 给 74
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(3, 58)
-        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(4, 74)
+        # 列宽一律运行时量（_fill_table 末尾调 _fit_columns）：这里只定模式 + 兜底宽度。
+        # 历史坑：这些宽度曾硬编码成 90/150/280/58/74/130，全是按「左右 padding 24px」
+        # 推出来的；而真实扣除 ≈30px（QSS `::item padding` 之外还有 focus frame
+        # margin/边框），少的这 6px 恰好让「¥1,200」(41px) 在 74px 的列里被 ElideRight
+        # 吃掉尾巴 —— 判据说够、渲染说不够，就成了「开发机正常、用户机截断」。
+        for c in range(6):
+            hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+        for c, w in ((0, 90), (1, 150), (2, 280), (3, 58), (4, 78), (5, 130)):
+            self.table.setColumnWidth(c, w)
         self.table.cellClicked.connect(self._on_cell_clicked)
         card.add(self.table, 1)
 
@@ -119,6 +108,7 @@ class OrderPage(BasePage):
         self._highlight_selected()
 
     def _fill_table(self, rows):
+        self._refit_rounds = 0
         self.table.setRowCount(0)
         self.table.setRowCount(len(rows))
         self._row_seqs = []
@@ -174,6 +164,72 @@ class OrderPage(BasePage):
             date_item.setForeground(Qt.GlobalColor.gray)
             date_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self._place(i, 5, date_item, loss)
+        self._fit_columns()
+
+    def _fit_columns(self):
+        """按**当前字体 + 当前数据**重算列宽，再把余量铺满可视宽。
+
+        宽度判据见 ``ui_v2.columns``：单元格扣除量由 QStyle 实测（不是猜的 24px）。
+        历史教训一：硬编码像素在用户 DPI/字体下偏小 →「¥2,0…」被省略号吃掉。
+        历史教训二：把余量全塞给货品列 → 该列内部右侧空 385px，同样被用户判为
+        「列宽不合适」。所以余量按权重分摊到每一列，整表铺满。
+        """
+        try:
+            self.table.ensurePolished()
+        except RuntimeError:
+            return
+        t = self.table
+        rows = self._rows
+        if rows is None or rows.empty:
+            seqs, names, goods, qtys, sums, dates = (['000000'], ['客户'], ['货品'],
+                                                     ['0'], ['¥0'], ['2026-01-01'])
+        else:
+            seqs = rows['序号'].astype(str).tolist()
+            names = [str(r['客户昵称'] or '') for _, r in rows.iterrows()]
+            goods = [str(r['商品名'] or '') for _, r in rows.iterrows()]
+            qtys = [str(int(r['数量'] or 0)) for _, r in rows.iterrows()]
+            sums = [fmt_money(r['小计']) for _, r in rows.iterrows()]
+            dates = [str(r['消费时间'] or '—') for _, r in rows.iterrows()]
+        pref, mins = {}, {}
+        for c, hdr, samples, cap in (
+            (0, '序号', seqs, 160),
+            (3, '数量', qtys, 120),
+            (4, '小计', sums, 160),
+            (5, '成交时间', dates, 220),
+        ):
+            pref[c] = fit_width(t, hdr, samples, extra=2, cap=cap)
+            mins[c] = fit_width(t, hdr, samples, extra=0, cap=cap)
+
+        # 客户 / 货品列是 cellWidget（名字 + 行内小标签），不走 delegate，
+        # 直接量控件 sizeHint（ElidedLabel 的 sizeHint = 完整文本宽）。
+        for c, mn, cap in ((1, 110, 300), (2, 180, 400)):
+            ws = widget_width(t, c, extra=8, minimum=mn, cap=cap)
+            if ws is None:
+                ws = mn
+                mins[c] = mn
+            else:
+                mins[c] = max(mn, ws - 8)
+            pref[c] = ws
+
+        fill_viewport(t, pref,
+                      weights={2: 3, 1: 2, 5: 2, 0: 1, 3: 1, 4: 1},
+                      shrink_order=[2, 1, 5, 0], min_widths=mins, floor=96)
+        for c, w in pref.items():
+            t.setColumnWidth(c, int(w))
+        # cellWidget 的 sizeHint 要等 Qt polish + 布局一次后才准，补一轮延迟重算
+        if getattr(self, '_refit_rounds', 0) < 1:
+            self._refit_rounds = getattr(self, '_refit_rounds', 0) + 1
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(0, self._fit_columns)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # 窗口尺寸变化后可视宽变了：异步重算一次，超宽时收缩货品/客户列避免横向滚动
+        try:
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(0, self._fit_columns)
+        except RuntimeError:
+            pass
 
     def _place(self, row, col, item, loss):
         if loss:

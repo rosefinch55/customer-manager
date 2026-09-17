@@ -12,13 +12,20 @@ build/
 !客户管理工具-both.spec
 *.exe
 
-# 数据
+# 数据（含真实客户信息，严禁入库/上传）
 *.db
 *.db-wal
 *.db-shm
 *.bak
+# 快照名带时间戳，长成 customer.db.bak_20260916_132507，*.bak 盖不住
+customer.db.*
+*.bak*
 *.log
 crash.log
+
+# 验收截图（含真实客户姓名，且体积大）
+验收证据-*/
+scripts/temp/shots/
 
 # 货品图片（体积大，不入 git；数据库里只存文件名）
 data/images/

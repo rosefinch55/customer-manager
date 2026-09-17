@@ -112,7 +112,11 @@ class ElidedLabel(QLabel):
         self.setText(self._full)
 
     def sizeHint(self):
-        return QSize(self.fontMetrics().horizontalAdvance(self._full),
+        # +2 是**必须的取整余量**：horizontalAdvance 返回的是取整后的整数，真实
+        # 文本宽往往是 40.4 这种小数；QLabel 若正好按 40 给宽，elidedText 拿 40
+        # 去比 40.4 会判定"放不下"→ 明明列很宽也照样出「Sher…」。实测
+        # elidedText(s, adv) 会截断、elidedText(s, adv+2) 才回原文。
+        return QSize(self.fontMetrics().horizontalAdvance(self._full) + 2,
                      super().sizeHint().height())
 
     def minimumSizeHint(self):
@@ -145,6 +149,11 @@ class TagLabel(QLabel):
         super().__init__(text, parent)
         self.setProperty('class', f'tag{kind.capitalize()}')
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    def sizeHint(self):
+        # 同 ElidedLabel：多留 2px 取整余量，否则标签内文字会被硬裁（QLabel 不省略）
+        s = super().sizeHint()
+        return QSize(s.width() + 2, s.height())
 
 
 def make_avatar(text, gold=False, size=44):
