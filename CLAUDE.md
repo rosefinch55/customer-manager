@@ -126,7 +126,12 @@ $PY -m PyInstaller --noconfirm "客户管理工具-both.spec"   # 双 Analysis +
 - **数据库**：`dist/customer.db` 与源码 `customer.db` 均已 v4；商品表 23 件中 **14 件有产状**（籽料 7 / 山料 5 / 山流水 2，未指定 9）
   - 两库已**完全一致**（2026-09-17 合入）：16 客户 / 23 商品 / 24 流水；正式库已含用户 09-16 晚在源码版补录的玉种/产地（14 件）与 3 条新增数据
 - **git**：`3cc08b4`（图标 DPR 出图）· `bf180ec`（**列宽真根因定版**）· `9d96fa1`（列宽二次修复）；回滚点 `8e92ceb` / `66a6c2c` / `d64b957` / `4fc0a04` / `ac7308f`
-  - 本地 main **领先 origin 15 个提交未推**；2026-09-17 实测 `github.com:443` 连不上（curl 超时、无代理），**推不上去**，联网后 `git push origin main` 即可
+  - 本地 main **领先 origin 16 个提交未推**；2026-09-17 实测 **git 连得上 github.com**（`git ls-remote origin` 成功，origin/main = `4c97b063`），
+    **唯一卡点是登录凭据**：`credential.helper=helper-selector`（Git Credential Manager，需选账号）、`~/.ssh` 只有 known_hosts 无密钥；
+    非交互 shell 会报 `could not read Username ... terminal prompts disabled`
+    → 在自己的终端里跑一次 `git push origin main` 走完登录即可（之后凭据会被 GCM 记住）
+  - 注：`curl https://github.com` 在本机报 `schannel CRYPT_E_NO_REVOCATION_CHECK`（吊销检查连不上），这是 curl 走 schannel 的问题，
+    **不代表网络不通** —— 判连通性要用 `git ls-remote`，别用 curl 下结论
   - `.gitignore` 已加 `customer.db.*` / `*.bak*` / `验收证据-*/` / `scripts/temp/shots/`——含真实客户信息，严禁入库
 - 备份链在 `dist/`：`备份-20260917/`（7 列首版）· `备份-20260917-图标修复前/`（7 列+图标坏）· `customer.db.pre-v4升级备份-20260917`（v4 升级前）· `customer.db.bak-合入前-20260917` + `customer.db.bak-商品合入前-20260917`（数据合入前，旧值全在里面）· 更早见 `备份-20260915/`
 - 桌面 `客户管理工具.exe.lnk` → `dist\客户管理工具.exe`（本次替换已自动生效）；经典版从 `dist/客户管理工具-经典版.exe` 打开
