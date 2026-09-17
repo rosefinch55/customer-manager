@@ -77,31 +77,27 @@ class ProductPage(BasePage):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
-        self.table.setColumnCount(8)
-        # 商品名放第一列且弹性拉伸（历史教训：它曾是 Stretch 但排在 6 个固定列后面，
-        # 在 1152 宽窗口下被挤到 ~30px，名字等于看不见）。编号退居第二列压到 56px。
+        self.table.setColumnCount(7)
+        # 商品名放第一列且弹性拉伸（历史教训：它曾排在多个固定列之后，被挤到 ~30px 等于看不见）。
+        # 列数定 7：加产状列后再留产地会变 8 列，实测小窗口下商品名只剩 48px，
+        # 故按既定方案「产地移出表格」——产地在编辑表单与右侧详情面板里照常可看可填。
         self.table.setHorizontalHeaderLabels(
-            ['商品名', '编号', '玉种', '产状', '产地', '克重', '售价', '状态'])
+            ['商品名', '编号', '玉种', '产状', '克重', '售价', '状态'])
         self.table.verticalHeader().setDefaultSectionSize(40)
         hdr = self.table.horizontalHeader()
-        # 玉种/产状/产地按**内容自适应**（固定像素会把「金丝玉」挤成「金丝…」）；
-        # 编号/克重/售价/状态按 13px 微软雅黑实测「表头 vs 内容最宽」+ 单元格 padding 24
-        # 定死：编号 '000001' 42+24=66→78 · 克重 表头 26+24=50→66 · 售价 '¥9,999' 40+24=64→72
-        # · 状态 '在库 15' 44+24=68→76。剩下的全给商品名（基准窗口 1280 下实测 ~180px）。
+        # 玉种/产状按**内容自适应**（固定像素会把「金丝玉」挤成「金丝…」）；
+        # 编号/克重/售价/状态按 13px 微软雅黑实测「表头 vs 内容最宽」+ 单元格 padding 24 定死：
+        # 编号 '000001' 30+24=54→72（留 18px 裕量，用户曾反馈编号被截）· 克重 表头 26+24=50→62
+        # · 售价 40+24=64→70 · 状态 '在库 15' 44+24=68→74。其余宽度全给商品名。
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)  # 玉种
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)  # 产状
-        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)  # 产地
-        for c in (1, 5, 6, 7):
+        for c in (1, 4, 5, 6):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
-        # 编号 66 → 78：13px 下 '000001' 约 46px + 左右 padding 24 = 70，原 66 会把末位
-        # 数字挤掉一半（用户反馈「货品编号展示不全」）；给到 78 留 8px 裕量。
-        # 克重列 56 → 66：表格内已去掉 ' g' 后缀（表头已写「克重」），66 可容纳
-        # 「128.50」（约 42px + 24 padding），比原 56 更从容。
-        self.table.setColumnWidth(1, 78)
-        self.table.setColumnWidth(5, 66)
-        self.table.setColumnWidth(6, 72)
-        self.table.setColumnWidth(7, 76)
+        self.table.setColumnWidth(1, 72)
+        self.table.setColumnWidth(4, 62)
+        self.table.setColumnWidth(5, 70)
+        self.table.setColumnWidth(6, 74)
         self.table.cellClicked.connect(self._on_cell_clicked)
         left.add(self.table, 1)
 
@@ -111,11 +107,11 @@ class ProductPage(BasePage):
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left.add(self.empty)
 
-        # 表格列多（8 列），左卡要比重一点的份额才装得下商品名；详情面板最小宽 288 兜底。
-        # 编号等固定列加宽后同步给左卡补份额，商品名列在基准窗口下保持 ≥110px。
+        # 表格 7 列：左卡拿更重份额，详情面板最小宽收到 252，把空间让给商品名列
+        # （实测 8 列 + 详情 288 时，小窗口下商品名只剩 48px；收列 + 收详情后回到 200+）。
         duo.addWidget(left, 200)
 
-        self.detail = DetailPanel('product', min_width=288)
+        self.detail = DetailPanel('product', min_width=252)
         self.img_btn = QPushButton('图片')
         self.img_btn.setProperty('class', 'btn_outline')
         self.img_btn.clicked.connect(self.open_images)
@@ -172,18 +168,16 @@ class ProductPage(BasePage):
 
             jade = clean_text(r['玉种']).strip()
             form = clean_text(r['产状']).strip()
-            origin = clean_text(r['产地']).strip()
             self.table.setItem(i, 2, QTableWidgetItem(jade if jade else '—'))
             self.table.setItem(i, 3, QTableWidgetItem(form if form else '—'))
-            self.table.setItem(i, 4, QTableWidgetItem(origin if origin else '—'))
 
             gram_item = QTableWidgetItem(fmt_gram(r['克重']).replace(' g', ''))
             gram_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(i, 5, gram_item)
+            self.table.setItem(i, 4, gram_item)
 
             price_item = QTableWidgetItem(fmt_money(r['价格']))
             price_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(i, 6, price_item)
+            self.table.setItem(i, 5, price_item)
 
             stock = r['库存']
             try:
@@ -199,7 +193,7 @@ class ProductPage(BasePage):
                 sl.addWidget(TagLabel('已售', 'sold'))
             sl.addStretch()
             status_w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            self.table.setCellWidget(i, 7, status_w)
+            self.table.setCellWidget(i, 6, status_w)
 
     def _highlight_selected(self):
         if self.state.selected_product_id in self._row_ids:
